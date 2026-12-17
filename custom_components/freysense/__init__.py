@@ -20,7 +20,7 @@ from .catalog import Catalog, valid_user
 from .manager import Manager
 
 DOMAIN = "freysense"
-PANEL = "/freysense-resources/panel-4.js"
+PANEL = "/freysense-resources/panel-5.js"
 STORE = "freysense.devices"
 SUPPORTS_MARKETPLACE = (MAJOR_VERSION, MINOR_VERSION) >= (2026, 11)
 
@@ -136,6 +136,7 @@ def qr(text):
                 vol.Required("key"): str,
                 vol.Required("actions"): [str],
                 vol.Required("sensitive"): bool,
+                vol.Optional("simple"): bool,
             }
         ],
     }
@@ -190,6 +191,7 @@ async def handle(manager, hass, actor, msg):
                     and (not item["sensitive"] or grant.get("sensitive"))
                 ):
                     item["selected"] = True
+                    item["simple"] = bool(grant.get("simple"))
                     item["allowed"] = [a for a in grant["actions"] if a in item["actions"]]
         return {"items": options, "more": more, "cursor": cursor, "baseline": baseline}
     if operation == "invite":

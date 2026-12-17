@@ -36,6 +36,8 @@ from .permissions import (
     requires_confirmation,
     service,
     string_set,
+    vehicle_feature,
+    vehicle_titles,
 )
 
 
@@ -113,6 +115,11 @@ class Catalog:
         category = label(attrs.get("device_class"), 60)
         mate = mate_key(reg, device)
         role = charge_role(domain, reg, mate)
+        feature = vehicle_feature(domain, reg, mate)
+        device_name = label(device.name_by_user or device.name) if device else ""
+        name = label(state.name)
+        if device and (reg.platform == "leapmotor" or mate):
+            device_name, name = vehicle_titles(device, state.name, mate)
         supported = allowed(domain, attrs, group, reg=reg, mate=mate) if reg else []
         known_vehicle = bool(supported and (reg.platform == "leapmotor" or mate))
         sound = domain == "button" and is_sound_button(reg) and not category
@@ -166,9 +173,10 @@ class Catalog:
         # No raw attributes, locations, media URLs, events, PINs, templates or credentials.
         return {
             "id": key,
-            "name": label(state.name) or domain,
+            "name": name or domain,
             "room": label(area.name) if area else "",
-            "device": label(device.name_by_user or device.name) if device else "",
+            "device": device_name,
+            **({"vehicleFeature": feature} if feature and not sensitive else {}),
             "deviceKey": w.enc(w.digest(device.id.encode())[:16]) if device else "",
             **({"chargeRole": role} if role and not sensitive else {}),
             "floor": label(floor.name) if floor else "",
@@ -249,12 +257,46 @@ class Catalog:
                     }
                     | {
                         "entity": eid,
+                        **({"vehicleFeature": item["vehicleFeature"]} if "vehicleFeature" in item else {}),
                         "groups": groups.get(eid, [])[:32],
                         "diagnostic": getattr(self.entities.async_get(eid), "entity_category", None)
                         == "diagnostic",
                     }
                 )
         return options, cursor, cursor < len(states), digest
+
+    @staticmethod
+    def _scope(reg):
+        # Local to this HA instance. Identically named cars or replacement
+        # integrations never inherit the other device's preset.
+        if not reg or not reg.device_id or not reg.config_entry_id:
+            return None
+        return (reg.device_id, reg.config_entry_id, reg.platform)
+
+    async def additions(self, user, record):
+        """Fill in newly registered fields only for an explicitly selected preset."""
+        scopes = set()
+        grants = record["grants"]
+        for key, grant in grants.items():
+            if not grant.get("simple"):
+                continue
+            reg = self.entities.async_get(grant["entity"])
+            scope = self._scope(reg)
+            if scope and self.uid(grant["entity"], reg) == key and list(scope) == grant["simple"]:
+                scopes.add(scope)
+        choices = []
+        for scope in scopes:
+            for reg in er.async_entries_for_device(self.entities, scope[0], include_disabled_entities=False):
+                eid = reg.entity_id
+                if self._scope(reg) != scope or self.uid(eid, reg) in grants:
+                    continue
+                item = self.project(user, eid)
+                if item and item.get("vehicleFeature") and not item["sensitive"]:
+                    choices.append({
+                        "entity": eid, "key": item["id"], "simple": True,
+                        "actions": [] if record.get("read_only") else item["actions"],
+                    })
+        return await self.validate(user, choices) if choices else {}
 
     async def validate(self, user, requested):
         w.require(isinstance(requested, list) and requested)
@@ -266,6 +308,9 @@ class Catalog:
             item = self.project(user, eid)
             w.require(item and choice["key"] == item["id"] and item["id"] not in result)
             w.require(not item["sensitive"] or choice.get("sensitive") is True)
+            scope = self._scope(self.entities.async_get(eid)) if choice.get("simple") else None
+            if choice.get("simple"):
+                w.require(scope and item.get("vehicleFeature") and not item["sensitive"])
             actions = choice["actions"]
             w.require(isinstance(actions, list) and all(a in item["actions"] for a in actions))
             result[item["id"]] = {
@@ -273,6 +318,7 @@ class Catalog:
                 "entity": eid,
                 "epoch": new_id(),
                 "actions": sorted(set(actions)),
+                **({"simple": list(scope)} if scope else {}),
                 "sensitive": item["sensitive"],
                 "since": int(time.time()),
             }
@@ -318,7 +364,7 @@ class Catalog:
             item["changed"] = int(state.last_changed.timestamp() * 1000)
         return item
 
-    async def act(self, record, cmd):
+    async def act(self, record, cmd, *, pending=None):
         user = await self.get_user(record)
         w.require(not record.get("read_only"))
         item = self.current(user, record, cmd["target"])
@@ -338,20 +384,39 @@ class Catalog:
             item["kind"], action, state.attributes, value, reg=reg, mate=mate_key(reg, device)
         )
         w.require(self.hass.services.has_service(item["kind"], name))
-        # One explicit target. Never accept device/area/service names from a phone.
-        await self.hass.services.async_call(
-            item["kind"],
-            name,
-            {"entity_id": eid, **params},
-            blocking=True,
-            context=Context(user_id=user.id),
-        )
-        user = await self.get_user(record)
-        changed = self.current(user, record, item["id"])
-        if not changed:
-            return "unknown"
-        now = self.hass.states.get(eid)
-        return "confirmed" if confirmed(action, value, now.state, now.attributes) else "accepted"
+        # Expiry applies to starting the single call, never to its follow-up read.
+        grant = record["grants"][item["id"]]
+        epoch = grant["epoch"]
+        momentary = item["kind"] in {"button", "input_button"}
+        result = "accepted"
+        try:
+            async with asyncio.timeout(55):
+                await self.hass.services.async_call(
+                    item["kind"], name, {"entity_id": eid, **params},
+                    blocking=True, context=Context(user_id=user.id),
+                )
+        except Exception:  # noqa: BLE001 - a service may raise after applying the command
+            result = "unknown"
+        # Observe HA only. A coordinator may update after async_call returns.
+        # Neither the action nor a vendor-specific refresh is ever sent twice.
+        deadline = time.monotonic() + 30
+        notified = False
+        while True:
+            user = await self.get_user(record)
+            if (record["grants"].get(item["id"]) is not grant or grant["epoch"] != epoch
+                    or not self.current(user, record, item["id"])):
+                return "unknown"
+            now = self.hass.states.get(eid)
+            if not momentary and now.last_updated > state.last_updated and confirmed(
+                action, value, now.state, now.attributes, domain=item["kind"]
+            ):
+                return "confirmed"
+            if momentary or not pending or time.monotonic() >= deadline:
+                return result
+            if not notified:
+                await pending(result)
+                notified = True
+            await asyncio.sleep(0.5)
 
     async def history(self, record, key, hours):
         from homeassistant.components import recorder

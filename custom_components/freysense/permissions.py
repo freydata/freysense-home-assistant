@@ -177,6 +177,108 @@ VEHICLE_LEVELS = frozenset(
 )
 
 
+# UI metadata only. Sharing this preset never grants a service. The command
+# allowlist and the live user's HA permissions are checked independently.
+_LEAP_FEATURES = {
+    ("sensor", "battery_percent"): "battery",
+    ("sensor", "battery_percent_precise"): "precise",
+    ("sensor", "remaining_range_km"): "range",
+    ("sensor", "odometer_km"): "odometer",
+    ("sensor", "interior_temp_c"): "interior",
+    ("sensor", "charge_limit_percent"): "limit",
+    ("sensor", "remaining_charge_minutes"): "remaining",
+    ("sensor", "charging_finish_time"): "finish",
+    ("sensor", "charging_power_kw"): "power",
+    ("sensor", "charging_voltage_v"): "voltage",
+    ("sensor", "battery_min_temp_c"): "batteryMin",
+    ("sensor", "last_successful_refresh"): "refreshed",
+    ("binary_sensor", "is_charging"): "charging",
+    ("number", "charge_limit_setting"): "setLimit",
+    ("lock", "vehicle_lock"): "lock",
+    ("switch", "climate_control"): "climate",
+    ("switch", "steering_wheel_heat"): "steering",
+    ("switch", "rearview_mirror_heat"): "mirrors",
+    ("button", "open_trunk"): "trunk",
+    ("button", "close_trunk"): "trunk",
+    ("button", "quick_cool"): "cool",
+    ("button", "quick_heat"): "heat",
+    ("button", "windshield_defrost"): "defrost",
+    **{("number", key): "seats" for key in VEHICLE_LEVELS},
+}
+_MATE_FEATURES = {
+    ("sensor", "soc"): "battery",
+    ("sensor", "range"): "range",
+    ("sensor", "odometer"): "odometer",
+    ("sensor", "inside_temp"): "interior",
+    ("sensor", "battery_temp"): "batteryTemp",
+    ("sensor", "charge_power"): "power",
+    ("sensor", "charge_voltage"): "voltage",
+    ("sensor", "charge_time_remaining"): "remaining",
+    ("binary_sensor", "charging"): "charging",
+    ("binary_sensor", "climate_on"): "climate",
+    ("number", "climate_temp"): "climate",
+    ("number", "charge_limit"): "setLimit",
+    ("lock", "door_lock"): "lock",
+    ("switch", "trunk"): "trunk",
+    ("sensor", "steering_heat"): "steering",
+    ("sensor", "mirror_heat_left"): "mirrors",
+    ("sensor", "mirror_heat_right"): "mirrors",
+    ("button", "climate_auto"): "climate",
+    ("button", "climate_off"): "climate",
+    ("button", "climate_cool"): "cool",
+    ("button", "climate_heat"): "heat",
+    ("button", "climate_defrost"): "defrost",
+}
+for _key, _feature in {
+    "seat_heat_driver": "seats",
+    "seat_heat_passenger": "seats",
+    "seat_vent_driver": "seats",
+    "seat_vent_passenger": "seats",
+    "steering_heat": "steering",
+    "mirror_heat": "mirrors",
+}.items():
+    if _feature == "seats":
+        _MATE_FEATURES["sensor", _key] = _feature
+    for _suffix in ("on", "off"):
+        _MATE_FEATURES["button", f"{_key}_{_suffix}"] = _feature
+for _position, _short in (
+    ("front_left", "fl"), ("front_right", "fr"), ("rear_left", "rl"), ("rear_right", "rr")
+):
+    _LEAP_FEATURES["sensor", f"tire_pressure_{_position}_bar"] = "tire_" + _short
+    _MATE_FEATURES["sensor", "tire_" + _short] = "tire_" + _short
+
+
+def vehicle_feature(domain, reg, mate):
+    if not reg or not reg.device_id:
+        return None
+    if reg.platform == "leapmotor":
+        return _LEAP_FEATURES.get((domain, reg.translation_key))
+    return _MATE_FEATURES.get((domain, mate))
+
+
+_MODEL = re.compile(r"^(?:Leapmotor\s+)?([A-Z]\d{2}[A-Z]?|Lafa\s*5)(?:\b|$)", re.IGNORECASE)
+
+
+def vehicle_titles(device, name, mate):
+    """Use only model codes, never a VIN, account suffix or discovery identifier."""
+    match = next(
+        (m for s in (device.model, device.name, device.name_by_user) if s and (m := _MODEL.match(s.strip()))),
+        None,
+    )
+    if not match and not mate and not (device.name or "").lower().startswith("leapmotor"):
+        return label(device.name_by_user or device.name), label(name)
+    title = "Leapmotor " + match[1].upper() if match else ("Leapmotor Mate" if mate else "Leapmotor")
+    for prefix in sorted(filter(None, (device.name, device.name_by_user, title)), key=len, reverse=True):
+        if name.casefold() == prefix.casefold():
+            return title, title
+        if name.casefold().startswith(prefix.casefold() + " "):
+            name = name[len(prefix):].strip()
+            if match:
+                name = re.sub(r"^(?:20\d\d\s+)?[^()]{0,80}\(Shared\)\s+", "", name, flags=re.IGNORECASE)
+            break
+    return title, label(f"{title} {name}")
+
+
 def mate_key(reg, device):
     """Match Mate discovery locally. Never send MQTT topics or registry IDs to clients."""
     if not (
@@ -443,7 +545,7 @@ def service(domain, action, attrs, value=None, *, reg=None, mate=None):
     }[action], {}
 
 
-def confirmed(action, value, state, attrs):
+def confirmed(action, value, state, attrs, *, domain=None):
     """Only assert a postcondition actually observed in Home Assistant."""
     if state in {"", "unknown", "unavailable"} or attrs.get("assumed_state", False) is not False:
         return False
@@ -453,6 +555,10 @@ def confirmed(action, value, state, attrs):
         except (ValueError, TypeError):
             return False
     if requires_confirmation(action):
+        if domain == "switch" and action in {
+            "vehicle_lock", "vehicle_unlock", "vehicle_open_trunk", "vehicle_close_trunk"
+        }:
+            return state == ("on" if action in {"vehicle_lock", "vehicle_open_trunk"} else "off")
         # A press timestamp only confirms a request, never physical movement.
         if action == "access_position":
             return attrs.get("current_position") == value

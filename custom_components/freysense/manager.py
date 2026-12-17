@@ -467,6 +467,7 @@ class Peer:
         self.visible = {}
         self.serial = 0
         self.recent = {}
+        self.operations = {}
         self.last_query = 0.0
         self.last_action = 0.0
         self.index()
@@ -529,7 +530,10 @@ class Peer:
                     attempts = min(attempts + 1, 7)
         finally:
             alert_task.cancel()
-            await asyncio.gather(alert_task, return_exceptions=True)
+            active = list(self.operations.values())
+            for job in active:
+                job.cancel()
+            await asyncio.gather(alert_task, *active, return_exceptions=True)
             self.link = None
 
     async def ready(self):
@@ -581,6 +585,31 @@ class Peer:
                 self.visible[key] = self.visible[key] | {"reported": stamp}
             await asyncio.sleep(0)
 
+    async def expand_presets(self, user):
+        grants = self.record["grants"]
+        if self.owner.backing_up or not any(g.get("simple") for g in grants.values()):
+            return
+        additions = await self.catalog.additions(user, self.record)
+        # A concurrent modification or revocation always wins.
+        if (not additions or not self.enabled or not self.access_ready.is_set()
+                or self.owner.backing_up or grants is not self.record["grants"] or not valid_user(user)):
+            return
+        self.access_ready.clear()
+        try:
+            grants.update(additions)
+            self.index()
+            await self.owner.save()
+        except BaseException:
+            for key in additions:
+                grants.pop(key, None)
+            self.index()
+            raise
+        finally:
+            self.access_ready.set()
+        if self.enabled:
+            self.keys.update(additions)
+            self.alerts.wake.set()
+
     async def publish(self):
         await self.link.ready.wait()
         try:
@@ -603,6 +632,10 @@ class Peer:
                     await self.link.close()
                     return
                 reports = {}
+                if self.full or time.monotonic() >= check_at:
+                    await self.expand_presets(user)
+                    if not self.enabled or not self.access_ready.is_set():
+                        continue
                 if time.monotonic() >= check_at:
                     now = time.monotonic()
                     check_at = now + 15
@@ -726,6 +759,35 @@ class Peer:
             # During revocation the administrator's task owns the socket until
             # the signed revocation notice has been acknowledged or timed out.
 
+    async def operate(self, link, cmd):
+        """One execution, bound to this signed request and this session."""
+        target = cmd["target"]
+
+        async def report(status, *, pending=False):
+            if self.enabled and self.link is link and link.ready.is_set():
+                self.changed(self.record["grants"].get(target, {}).get("entity"))
+                await link.send({
+                    "t": "result", "id": cmd["id"], "status": status, "pending": pending,
+                })
+
+        try:
+            if not self.enabled or self.link is not link or not link.ready.is_set():
+                return
+            try:
+                status = await self.catalog.act(
+                    self.record, cmd, pending=lambda result: report(result, pending=True)
+                )
+            except (ValueError, KeyError, TypeError):
+                status = "denied"
+            except Exception:  # noqa: BLE001 - never disclose third-party exceptions
+                status = "unknown"
+            await report(status)
+        except Exception:  # noqa: BLE001 - result delivery lost, never replay the service
+            if self.enabled and self.link is link:
+                await link.close()
+        finally:
+            self.operations.pop(target, None)
+
     async def dispatch(self, msg):
         await self.access_ready.wait()
         if not self.enabled:
@@ -744,20 +806,16 @@ class Peer:
             )
             now = time.monotonic()
             self.recent = {k: t for k, t in self.recent.items() if now - t < 90}
-            if cmd["id"] in self.recent or now - self.last_action < 0.25:
-                result = "denied"
+            target = cmd["target"]
+            w.require(isinstance(target, str))
+            if (cmd["id"] in self.recent or now - self.last_action < 0.25
+                    or target in self.operations or len(self.operations) >= 8):
+                await self.link.send({"t": "result", "id": cmd["id"], "status": "denied"})
             else:
                 self.recent[cmd["id"]] = self.last_action = now
-                try:
-                    async with asyncio.timeout(7):
-                        result = await self.catalog.act(self.record, cmd)
-                except (ValueError, TypeError, KeyError):
-                    result = "denied"
-                except Exception:  # noqa: BLE001 - a third-party service may have already applied the command
-                    result = "unknown"
-            if self.enabled:
-                await self.link.send({"t": "result", "id": cmd["id"], "status": result})
-                self.changed(self.record["grants"].get(cmd["target"], {}).get("entity"))
+                # Acknowledge receipt before the short signed packet expires. A slow
+                # integration must not block other commands, sync, or revocation.
+                self.operations[target] = asyncio.create_task(self.operate(self.link, cmd))
             return
         if kind == "disconnect":
             asyncio.create_task(self.owner.revoke(self.uid))

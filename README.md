@@ -15,11 +15,11 @@ Use the latest stable Home Assistant release, **2026.12.2 or newer**, and FreySe
 
 Use one method only. Neither manual method requires a GitHub account.
 
-- **ZIP** — [Download FreySense 1.0.11](https://freysense.com/downloads/freysense-1.0.11.zip), verify its [SHA-256 checksum](https://freysense.com/downloads/freysense-1.0.11.zip.sha256) and extract it. On Mac, double-click the archive. On Windows, right-click and choose **Extract All**.
+- **ZIP** — [Download FreySense 1.0.12](https://freysense.com/downloads/freysense-1.0.12.zip), verify its [SHA-256 checksum](https://freysense.com/downloads/freysense-1.0.12.zip.sha256) and extract it. On Mac, double-click the archive. On Windows, right-click and choose **Extract All**.
 - **Git** — In a new, empty folder, open Terminal on Mac or PowerShell on Windows. With Git installed, run the following command. The message about a detached HEAD is expected when using a release tag.
 
 ```sh
-git clone --branch v1.0.11 --config core.autocrlf=false https://freysense.com/git/freysense-home-assistant.git
+git clone --branch v1.0.12 --config core.autocrlf=false https://freysense.com/git/freysense-home-assistant.git
 ```
 
 Open the extracted folder or the `freysense-home-assistant` folder in Finder or File Explorer. In `custom_components`, copy just the `freysense` folder. On Home Assistant OS, access your `config` folder with the Samba share app. On Container, use the host storage mounted at `/config`. Next to `configuration.yaml`, open or create `custom_components` and paste `freysense` there. Check for `custom_components/freysense/manifest.json`. For an update, replace only the `freysense` folder.
@@ -34,9 +34,11 @@ Under **Settings → System**, use the power icon to **Restart Home Assistant**.
 3. In FreySense, choose **Connect your home → FreySense is installed**. Scan the private QR code or paste the one-time code within two minutes. On the same phone, copy the code from Home Assistant and switch to FreySense to paste it.
 4. Compare all six digits. If they differ, cancel on both sides. Confirm in FreySense first. Switch to Home Assistant and select **Numbers match · Approve**, then return to the app. Choose your layout and readings, then **Open dashboard**.
 
+Tap a device name to expand the entire row. On supported Leapmotor devices, **Simple Stats (Recommended)** shares a fixed selection of controls and readings. Expand to review it. New matching functions on this device are added automatically within the connection’s permissions. Turn the preset off to edit individual functions, or use the device switch to stop sharing the entire selection. The app groups readings by device starting with build 8.
+
 With iOS build 7 or later, recognized activities have separate dashboard tiles. Native Leapmotor and Leapmotor Mate charging sessions start a Live Activity automatically when allowed by iOS and your settings. Other processes have a **Start Live** button. Choose **Customize** to edit the readings or automatic start. Only share the sensors you want to display. Live Activities may appear on the Lock Screen.
 
-Edit an existing pairing under **FreySense → Permissions**. Your choices survive an update. For vehicle controls, use iOS build 6 or later. Each command requires device confirmation. A button marked **Accepted** means Home Assistant accepted the request. Check the actual state separately. Commands can trigger automations. Revoke a lost device immediately. Before uninstalling, revoke each pairing and unpair the devices locally. Remove the integration entry in Devices & services, then remove the Marketplace installation or the manual folder. Restart Home Assistant when prompted.
+Edit an existing pairing under **FreySense → Permissions**. Your choices survive an update. For vehicle controls, use iOS build 6 or later. Each vehicle command requires device confirmation. FreySense sends the command once. A slow integration can take up to 55 seconds to return. For stateful controls, FreySense checks Home Assistant for up to another 30 seconds. **Confirmed** means Home Assistant reported the requested state. A button marked **Accepted** means Home Assistant accepted the request. Check the actual state separately. Commands can trigger automations. Revoke a lost device immediately. Before uninstalling, revoke each pairing and unpair the devices locally. Remove the integration entry in Devices & services, then remove the Marketplace installation or the manual folder. Restart Home Assistant when prompted.
 
 ## Reading updates
 
@@ -66,6 +68,8 @@ Unter **FreySense → Freigaben** kannst du die Steuerung ohne neue Kopplung än
 
 Ohne GitHub-Konto kannst du die [ZIP-Anleitung](https://freysense.com/de/help/zip/) oder die [Git-Anleitung](https://freysense.com/de/help/git/) für Mac und Windows verwenden. Entscheide dich für einen Weg. Bei Git gilt derselbe Befehl für Terminal und PowerShell. Öffne anschließend im Finder oder Explorer den Ordner `custom_components` und kopiere nur `freysense`. Im Konfigurationsordner von Home Assistant muss neben `configuration.yaml` der Pfad `custom_components/freysense/manifest.json` entstehen. Starte Home Assistant neu. Wähle bei der Erstinstallation **Einstellungen → Geräte & Dienste → Integration hinzufügen → FreySense** und bestätige den vorgeschlagenen Namen.
 <!-- ha-marketplace:exclude-end -->
+
+Tippe auf die Gerätezeile, um alle Funktionen zu sehen. Bei unterstützten Leapmotor-Geräten wählt **Simple Stats (Recommended)** eine feste Liste aus. Neue passende Funktionen desselben Geräts kommen automatisch mit den Rechten der Verbindung hinzu. Schalte die Vorlage aus, um die Auswahl anzupassen. Der Geräteschalter beendet die gesamte Freigabe für dieses Gerät. Ab Build 8 bündelt die App die Werte auf einer Gerätekachel.
 
 ### Aktualisierung
 

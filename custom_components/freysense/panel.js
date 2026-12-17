@@ -31,6 +31,14 @@ input[type=checkbox]{width:20px;height:20px;accent-color:#006959;flex-shrink:0}l
 .identity{display:block;flex:1;min-width:0;overflow-wrap:anywhere}
 .identity strong{font-size:16px;font-weight:600}.identity small,.mode small{font-weight:400}
 .identity label{display:block;min-height:24px;padding-top:2px}.identity button{padding:0 2px 0 0;background:none;color:inherit;border:none;font-size:14px;min-height:32px;text-align:left;font-weight:400}
+.identity button.disclose{display:flex;width:100%;min-height:54px;align-items:center;gap:12px;overflow-wrap:anywhere}
+.disclose .copy{display:grid;flex:1;min-width:0;gap:2px}
+.disclose::after{content:"";width:9px;height:9px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg);margin-right:5px}
+.disclose[aria-expanded=true]::after{transform:rotate(45deg)}
+.line:has(.disclose){gap:0}.disclose:active{opacity:.68}
+.preset{justify-content:space-between;font-size:14px;min-height:48px;gap:10px;padding-left:12px;border-left:2px solid #148c79;margin-block:6px}
+.preset span{flex:1}.included{overflow-wrap:anywhere;padding-block:10px;font-size:15px}
+.included+.included{border-top:1px solid var(--divider-color)}
 .identity .mode{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .mode select{font-size:14px;padding:0 3px 0 0;min-height:34px;background:transparent;border:none;color:inherit;font-weight:500;cursor:pointer;text-overflow:ellipsis}
 .toggle{display:flex;align-items:center;justify-content:center;min-height:48px;min-width:48px;flex-shrink:0}
@@ -231,7 +239,7 @@ class FreyPanel extends HTMLElement {
     counter.setAttribute("role","status");let page=0,visible=[],busy=false;
     const save=this.button(d.id?t("Änderungen sichern","Save changes"):t("Kopplungscode erstellen","Create pairing code"),async()=>{
       if(busy||(!d.id&&!chosen.size))return;
-      const choices=items.filter(i=>chosen.has(i.id)).map(i=>({key:i.id,entity:i.entity,sensitive:i.sensitive,actions:Array.from(chosen.get(i.id))}));
+      const choices=items.filter(i=>chosen.has(i.id)).map(i=>({key:i.id,entity:i.entity,sensitive:i.sensitive,actions:Array.from(chosen.get(i.id)),...(fixed(i)?{simple:true}:{})}));
       busy=true;s.inert=true;
       try{
         if(d.id){
@@ -271,17 +279,28 @@ class FreyPanel extends HTMLElement {
     // device selection includes its visible functions, with per-item overrides.
     const individual=i=>i.sensitive||(i.kind==="switch"&&i.category==="outlet");
     const deviceId=i=>i.deviceKey?"device/"+i.deviceKey:"item/"+i.id;
-    const totals=new Map();
-    for(const i of items)totals.set(deviceId(i),(totals.get(deviceId(i))||0)+1);
+    const devices=new Map(),presets=new Set();
+    for(const i of items){
+      const id=deviceId(i);
+      if(!devices.has(id))devices.set(id,[]);
+      devices.get(id).push(i);
+    }
+    const included=i=>!!i.deviceKey&&!!i.vehicleFeature&&!individual(i);
+    // A hand-picked list that happens to match the preset stays manual.
+    for(const [id,all] of devices){
+      const active=all.filter(i=>chosen.has(i.id));
+      if(active.length&&active.every(i=>i.simple&&included(i)))presets.add(id);
+    }
+    const fixed=i=>presets.has(deviceId(i));
     const search=el("label","","search");
     const glass=el("span");glass.setAttribute("aria-hidden","true");search.append(glass,query);
     const tools=el("div","","tools");tools.append(filter,scope);
     const selectAll=this.button(t("Alle Treffer übernehmen","Select matches"),()=>{
-      for(const i of visible)if(!individual(i)&&!chosen.has(i.id))chosen.set(i.id,new Set(readOnly?[]:i.actions));
+      for(const i of visible)if(!fixed(i)&&!individual(i)&&!chosen.has(i.id))chosen.set(i.id,new Set(readOnly?[]:i.actions));
       draw();closeOptions();
     });
     const clear=this.button(t("Treffer abwählen","Deselect matches"),()=>{
-      for(const i of visible)chosen.delete(i.id);
+      for(const i of visible)if(!fixed(i))chosen.delete(i.id);
       draw();closeOptions();
     });
     const info=el("small",t("Steckdosen und einzeln geschützte Werte bleiben bei der Sammelauswahl aus.","Selecting matches skips outlets and individually protected readings."));
@@ -311,12 +330,14 @@ class FreyPanel extends HTMLElement {
       }
       counter.textContent=selected.size+t(" ausgewählt"," selected")+(controlled.size?" · "+controlled.size+t(" steuerbar"," controllable"):"");
       save.disabled=(!chosen.size&&!d.id)||busy;
-      selectAll.disabled=!visible.some(i=>!individual(i)&&!chosen.has(i.id));
-      clear.disabled=!visible.some(i=>chosen.has(i.id));
+      selectAll.disabled=!visible.some(i=>!fixed(i)&&!individual(i)&&!chosen.has(i.id));
+      clear.disabled=!visible.some(i=>!fixed(i)&&chosen.has(i.id));
     };
     let serial=0;
     const entry=(members,notify,child=false)=>{
-      const first=members[0],total=totals.get(deviceId(first)),group=!child&&total>1;
+      const first=members[0],id=deviceId(first),device=devices.get(id),total=device.length;
+      const hasPreset=!child&&device.some(included);
+      const group=!child&&(total>1||hasPreset);
       const filtered=group&&members.length<total;
       const shortName=child&&first.device&&first.name.startsWith(first.device+" ")
         ?first.name.slice(first.device.length+1).trim():first.name;
@@ -327,8 +348,7 @@ class FreyPanel extends HTMLElement {
       sync.type="checkbox";sync.setAttribute("role","switch");sync.id="sync-"+(++serial);
       sync.setAttribute("aria-label",title);
       switchLabel.htmlFor=sync.id;switchLabel.append(sync);
-      const caption=el("label");caption.htmlFor=sync.id;caption.append(el("strong",title));
-      identity.append(caption);line.append(identity,switchLabel);x.append(line);
+      line.append(identity,switchLabel);x.append(line);
       const meta=el("small"),access=el("div","","mode"),inside=el("div","","children");
       inside.hidden=true;
       const reveal=this.button("",()=>{
@@ -338,9 +358,37 @@ class FreyPanel extends HTMLElement {
         refresh();
       });
       reveal.setAttribute("aria-expanded","false");
-      const extra=group?reveal:meta;
-      identity.append(extra,access);
-      if(group)x.append(inside);
+      const preset=el("input"),option=el("label","","preset toggle");
+      if(group){
+        inside.id="details-"+serial;
+        reveal.classList.add("disclose");reveal.setAttribute("aria-controls",inside.id);
+        const copy=el("span","","copy");copy.append(el("strong",title),meta);
+        reveal.append(copy);identity.append(reveal);
+        if(hasPreset){
+          const text=el("span","Simple Stats (Recommended)");
+          preset.type="checkbox";preset.setAttribute("role","switch");
+          preset.setAttribute("aria-label","Simple Stats (Recommended) · "+title);
+          const hint=el("small",t("Neue passende Funktionen automatisch hinzufügen","Automatically include new matching functions"));
+          const copy=el("span");copy.append(text,hint);
+          option.append(copy,preset);x.append(option);
+          preset.onchange=()=>{
+            if(preset.checked){
+              // This switch represents the entire device, never just search hits.
+              presets.add(id);
+              for(const i of device){
+                if(included(i))chosen.set(i.id,new Set(readOnly?[]:i.actions));
+                else chosen.delete(i.id);
+              }
+            }else presets.delete(id); // keep this selection as a starting point for customization
+            update();
+          };
+        }
+        x.append(inside);
+      }else{
+        const caption=el("label");caption.htmlFor=sync.id;caption.append(el("strong",title));
+        identity.append(caption,meta);
+      }
+      identity.append(access);
       const mode=select([
         ["control",t("Lesen & steuern","Read & control")],
         ["read",t("Nur lesen","Read only")],
@@ -375,28 +423,38 @@ class FreyPanel extends HTMLElement {
           [t("Sensoren","Sensors"),[]],
           [t("Diagnose","Diagnostics"),[]]
         ];
-        for(const i of members)sections[i.diagnostic?2:i.actions.length?0:1][1].push(i);
+        const locked=fixed(first);
+        const shown=locked?device.filter(i=>chosen.has(i.id)):members;
+        for(const i of shown)sections[i.diagnostic?2:i.actions.length?0:1][1].push(i);
         inside.replaceChildren();
         for(const [label,values] of sections){
           if(!values.length)continue;
           inside.append(el("h3",label));
-          for(const i of values)inside.append(entry([i],()=>{refresh();notify()},true));
+          for(const i of values){
+            if(locked){
+              const name=i.device&&i.name.startsWith(i.device+" ")?i.name.slice(i.device.length+1):i.name;
+              inside.append(el("div",name,"included"));
+            }else inside.append(entry([i],()=>{refresh();notify()},true));
+          }
         }
       };
       const refresh=()=>{
-        const active=members.filter(i=>chosen.has(i.id)),capable=active.filter(i=>i.actions.length);
+        const locked=fixed(first);
+        const active=(locked?device:members).filter(i=>chosen.has(i.id)),capable=active.filter(i=>i.actions.length);
         const granted=capable.filter(i=>chosen.get(i.id).size);
         const all=capable.every(i=>chosen.get(i.id).size===i.actions.length);
         sync.checked=active.length>0;
         if(group){
-          const count=active.length?active.length+"/"+members.length:String(members.length);
-          const suffix=filtered?t(" Treffer"," matches"):t(" Funktionen"," functions");
-          reveal.textContent=[rooms,count+suffix].filter(Boolean).join(" · ")+(inside.hidden?" ▾":" ▴");
+          preset.checked=locked;
+          option.hidden=filtered&&!locked;
+          const count=locked?active.length:active.length?active.length+"/"+members.length:String(members.length);
+          const suffix=filtered&&!locked?t(" Treffer"," matches"):t(" Funktionen"," functions");
+          meta.textContent=[rooms,count+suffix,locked?(granted.length?t("Lesen & steuern","Read & control"):t("Nur lesen","Read only")):""].filter(Boolean).join(" · ");
         }else{
           meta.textContent=[child?"":rooms||first.device,first.temporary?t("Bis zum Neustart","Until restart"):""].filter(Boolean).join(" · ");
           meta.hidden=!meta.textContent;
         }
-        access.hidden=!active.length||(child&&!first.actions.length);
+        access.hidden=locked||!active.length||(child&&!first.actions.length);
         mode.hidden=readOnly||!capable.length;readonly.hidden=!mode.hidden;
         mode.value=!granted.length?"read":all?"control":"custom";
         mode.options[2].textContent=mode.value==="custom"?t("Individuell","Custom"):t("Anpassen …","Customize…");
@@ -409,13 +467,18 @@ class FreyPanel extends HTMLElement {
         refresh();notify();
       };
       sync.onchange=()=>{
+        if(fixed(first)){
+          presets.delete(id);
+          for(const i of device)chosen.delete(i.id);
+          update();return;
+        }
         for(const i of members){
           if(sync.checked)chosen.set(i.id,new Set(readOnly?[]:i.actions));else chosen.delete(i.id);
         }
         update();
       };
       mode.onchange=()=>{
-        if(readOnly)return;
+        if(readOnly||fixed(first))return;
         if(mode.value==="custom"){
           if(group){
             inside.hidden=false;renderMembers();reveal.setAttribute("aria-expanded","true");
@@ -426,7 +489,7 @@ class FreyPanel extends HTMLElement {
         for(const i of members)if(chosen.has(i.id))chosen.set(i.id,new Set(mode.value==="control"?i.actions:[]));
         fine.hidden=true;update();
       };
-      if(filtered&&query.value.trim()){
+      if(filtered&&query.value.trim()&&!fixed(first)){
         inside.hidden=false;reveal.setAttribute("aria-expanded","true");renderMembers();
       }
       refresh();return x;
