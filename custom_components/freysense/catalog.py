@@ -274,15 +274,19 @@ class Catalog:
         item = self.project(user, grant["entity"], grant)
         return bool(item and item["id"] == key and (allow_sensitive or not item["sensitive"]))
 
-    def current(self, user, record, key):
+    def current(self, user, record, key, *, include_report=False):
         if record.get("disabled"):
             return None
         grant = record["grants"].get(key)
         item = self.project(user, grant["entity"], grant) if grant else None
-        # Only selected progress readings need a heartbeat for unchanged source reports.
-        if item and any(
-            key in (p["target"], p["level"], p["power"], p["remaining"])
-            for p in record.get("progress", {}).values()
+        # A heartbeat for an unchanged reading is useful for live progress
+        # and local staleness rules. Do not send all heartbeat timestamps.
+        if item and (
+            include_report
+            or any(
+                key in (p["target"], p["level"], p["power"], p["remaining"])
+                for p in record.get("progress", {}).values()
+            )
         ):
             state = self.hass.states.get(grant["entity"])
             item["reported"] = int(state.last_reported.timestamp() * 1000)

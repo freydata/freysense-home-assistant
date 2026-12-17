@@ -57,6 +57,8 @@ def rule_from(raw):
     ):
         rule[k] = raw.get(k, default)
         w.require(type(rule[k]) is int and low <= rule[k] <= high)
+    start, end = rule["quietStart"], rule["quietEnd"]
+    w.require((start == end == -1) or (start >= 0 and end >= 0 and start != end))
     for k in ("threshold", "hysteresis"):
         rule[k] = raw.get(k, 0)
         w.require(number(rule[k]) and abs(rule[k]) < 1e12)
@@ -104,7 +106,7 @@ class Watch:
             self.pending = None
             return
         if kind == "stale":
-            stale = now - item["updated"] / 1000 >= rule["delay"]
+            stale = now - item.get("reported", item["updated"]) / 1000 >= rule["delay"]
             triggered = stale and self.armed is True
             if not stale:
                 self.pending = None
@@ -316,6 +318,7 @@ class Alerts:
                 self.run_ids.pop(key, None)
         self.last_live = {}
         self.pending_destinations = set()
+        self.pending_edits = set()
         self.trim()
         self.last_save = 0
         self.last_test = 0
@@ -409,10 +412,29 @@ class Alerts:
                     permitted=allowed,
                 )
 
+    async def commit(self, field, key, value, *, reset_run=False):
+        w.dec(key, 16)
+        targets = set()
+        if value is not None:
+            targets = {value[k] for k in ROLES if value.get(k)}
+        slot = (field, key)
+        w.require(slot not in self.pending_edits)
+        self.pending_edits.add(slot)
+        try:
+            await self.peer.owner.commit_setting(
+                self.peer, field, key, value, targets=targets, reset_run=reset_run
+            )
+        finally:
+            self.pending_edits.discard(slot)
+
     async def handle(self, user, obj):
         t = obj["t"]
         now = time.monotonic()
+        response = {"t": "notice"}
         try:
+            if t != "destination" and "receipt" in obj:
+                w.dec(obj["receipt"], 16)
+                response["id"] = obj["receipt"]
             if t == "destination":
                 if obj.get("receipt"):
                     w.dec(obj["receipt"], 16)
@@ -447,8 +469,8 @@ class Alerts:
                     zone = await asyncio.to_thread(ZoneInfo, rule["zone"])
                     target = self.value(user, rule["target"])
                     w.require(self.peer.access_ready.is_set() and target and not target["sensitive"])
+                    await self.commit("rules", rule_id, rule)
                     self.zones[rule_id] = zone
-                    self.record["rules"][rule_id] = rule
                     self.watches.pop(rule_id, None)
                 elif t == "testRule":
                     w.require(now - self.last_test > 15)
@@ -473,11 +495,11 @@ class Alerts:
                         r["sound"],
                     )
                     await self.peer.link.send(
-                        {"t": "notice", "status": "accepted" if ok else "pushUnavailable"}
+                        {**response, "status": "accepted" if ok else "pushUnavailable"}
                     )
                     return
                 elif t == "deleteRule":
-                    self.record["rules"].pop(obj["id"], None)
+                    await self.commit("rules", obj["id"], None)
                     self.watches.pop(obj["id"], None)
                     self.zones.pop(obj["id"], None)
                 elif t == "saveProgress":
@@ -515,28 +537,27 @@ class Alerts:
                                 previous = self.value(user, other["target"])
                                 w.require(not previous or previous["deviceKey"] != device)
                     previous = self.record["progress"].get(p["id"])
-                    if previous and any(previous[k] != p[k] for k in ("kind", "active", *ROLES)):
-                        self.forget(p["id"])
-                    self.record["progress"][p["id"]] = p
+                    reset_run = bool(
+                        previous and any(previous[k] != p[k] for k in ("kind", "active", *ROLES))
+                    )
+                    await self.commit("progress", p["id"], p, reset_run=reset_run)
                 elif t == "deleteProgress":
-                    self.record["progress"].pop(obj["id"], None)
-                    self.forget(obj["id"])
+                    await self.commit("progress", obj["id"], None, reset_run=True)
                 else:
                     raise ValueError
             w.require(self.peer.enabled)
-            await self.peer.owner.save()
         except ValueError, KeyError, TypeError, OSError:
             if t == "destination" and isinstance(obj.get("receipt"), str) and len(obj["receipt"]) <= 24:
                 await self.peer.link.send(
                     {"t": "destinationStatus", "id": obj["receipt"], "status": "denied"}
                 )
                 return
-            await self.peer.link.send({"t": "notice", "status": "denied"})
+            await self.peer.link.send({**response, "status": "denied"})
             return
         self.wake.set()
         if t != "destination":
             await self.settings(user)
-            await self.peer.link.send({"t": "notice", "status": "saved"})
+            await self.peer.link.send({**response, "status": "saved"})
 
     async def push(self, slot, event, mode, sound=False, *, permitted=None):
         cap = self.record["destinations"].get(slot)
@@ -587,9 +608,10 @@ class Alerts:
         return isinstance(response, dict) and response.get("ok") is True
 
     async def notify(self, event, sound):
-        # If visibility changes while the connection drains, do not forward the old event.
-        user = await self.peer.catalog.get_user(self.record)
+        # Capture the triggering rule before the first suspension. A new
+        # configuration with the same ID must not reauthorize a queued event.
         rule_at_trigger = self.record["rules"].get(event["rule"])
+        user = await self.peer.catalog.get_user(self.record)
 
         def allowed():
             rule = self.record["rules"].get(event["rule"])
@@ -598,6 +620,7 @@ class Alerts:
                 not current
                 or current["sensitive"]
                 or not self.peer.access_ready.is_set()
+                or ("rules", event["rule"]) in self.pending_edits
                 or rule is not rule_at_trigger
             ):
                 return False
@@ -623,6 +646,8 @@ class Alerts:
     async def update_live(self, user, p, now):
         items = {k: self.value(user, p[k]) for k in ROLES if p[k]}
         key = p["id"]
+        if ("progress", key) in self.pending_edits or self.record["progress"].get(key) is not p:
+            return
         prev = self.active.get(key)
         if not all(items.values()) or any(item["sensitive"] for item in items.values()):
             if prev:
@@ -668,6 +693,7 @@ class Alerts:
             if (
                 not self.peer.enabled
                 or not self.peer.access_ready.is_set()
+                or ("progress", key) in self.pending_edits
                 or self.record["progress"].get(key) is not p
             ):
                 return False
@@ -708,19 +734,28 @@ class Alerts:
                 if record["rules"] or record["progress"]:
                     user = await self.peer.catalog.get_user(record)
                     for key, r in list(record["rules"].items()):
-                        item = self.value(user, r["target"])
+                        item = (
+                            self.peer.catalog.current(user, record, r["target"], include_report=True)
+                            if r["kind"] == "stale"
+                            else self.value(user, r["target"])
+                        )
                         if not item or item["sensitive"]:
                             self.watches.pop(key, None)
                             continue
                         if key not in self.zones:
-                            self.zones[key] = await asyncio.to_thread(ZoneInfo, r["zone"])
+                            zone = await asyncio.to_thread(ZoneInfo, r["zone"])
+                            if record["rules"].get(key) is not r:
+                                continue
+                            self.zones[key] = zone
+                        if record["rules"].get(key) is not r or ("rules", key) in self.pending_edits:
+                            continue
                         event = self.watches.setdefault(key, Watch()).step(
                             r, item, time.time(), self.zones[key]
                         )
                         if event and self.peer.enabled and key in record["rules"]:
                             await self.notify(event, r["sound"])
                     for p in list(record["progress"].values()):
-                        if self.peer.enabled:
+                        if self.peer.enabled and record["progress"].get(p["id"]) is p:
                             await self.update_live(user, p, time.time())
                 async with asyncio.timeout(5 if record["rules"] or record["progress"] else 60):
                     await self.wake.wait()

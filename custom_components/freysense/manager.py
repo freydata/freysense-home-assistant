@@ -113,6 +113,69 @@ class Manager:
             if not self.backing_up:
                 await self._write_devices()
 
+    async def commit_setting(self, peer, field, key, value, *, targets, reset_run=False):
+        """Publish a single rule or mapping only after HA has confirmed it.
+
+        Keep live grants and other peers separate from the durable candidate.
+        A policy edit or revocation during a slow disk write always wins.
+        """
+        w.require(field in {"rules", "progress"} and type(key) is str)
+        original = peer.record[field]
+        grants = {target: peer.record["grants"].get(target) for target in targets}
+
+        async def allowed():
+            user = await self.catalog.get_user(peer.record)
+            if (
+                self.backing_up
+                or self.closed
+                or self.devices.get(peer.uid) is not peer
+                or not peer.enabled
+                or not peer.access_ready.is_set()
+                or not valid_user(user)
+                or peer.record[field] is not original
+            ):
+                return False
+            for target, grant in grants.items():
+                if not grant or peer.record["grants"].get(target) is not grant:
+                    return False
+                item = self.catalog.current(user, peer.record, target)
+                if not item or item["sensitive"]:
+                    return False
+            return True
+
+        async with self.persist:
+            w.require(await allowed())
+            devices = copy.deepcopy(
+                {k: p.record for k, p in self.devices.items() if not p.record.get("disabled")}
+            )
+            candidate = devices[peer.uid]
+            if value is None:
+                candidate[field].pop(key, None)
+            else:
+                candidate[field][key] = copy.deepcopy(value)
+            if reset_run:
+                previous = candidate.get("runs", {}).pop(key, None)
+                if previous:
+                    candidate["destinations"].pop("update:" + previous, None)
+            try:
+                await self._verified_write({"devices": devices})
+                w.require(await allowed())
+            except BaseException:
+                # A verification error may follow a completed write. Restore
+                # only the current live set, never a now-revoked snapshot.
+                try:
+                    await self._write_devices()
+                except OSError:
+                    peer.error = "storage"
+                raise
+            if value is None:
+                original.pop(key, None)
+            else:
+                original[key] = value
+            if reset_run:
+                peer.alerts.forget(key)
+            self.restore_notice = False
+
     async def before_backup(self):
         async with self.persist:
             if self.backing_up or self.closed:
