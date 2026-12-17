@@ -1,0 +1,34 @@
+{
+  "title": "FreySense",
+  "config": {
+    "step": {
+      "user": {
+        "title": "FreySense einrichten",
+        "description": "Gib deinem Zuhause einen Namen. Öffne anschließend FreySense in der Seitenleiste und wähle aus, was dein iPhone oder iPad sehen und steuern darf.",
+        "data": {
+          "name": "Name des Zuhauses"
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "FreySense ist bereits eingerichtet."
+    },
+    "error": {
+      "invalid_name": "Bitte einen Namen mit 1 bis 60 Zeichen eingeben."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Dein Zuhause",
+        "description": "Kopplungen und Freigaben verwaltest du in der Seitenleiste unter FreySense.",
+        "data": {
+          "name": "Name des Zuhauses"
+        }
+      }
+    },
+    "error": {
+      "invalid_name": "Wähle einen kürzeren Namen ohne Links."
+    }
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "title": "FreySense",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up FreySense",
+        "description": "Name your home. Next, open FreySense in the sidebar to choose what your iPhone or iPad can see and control.",
+        "data": {
+          "name": "Home name"
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "FreySense is already configured."
+    },
+    "error": {
+      "invalid_name": "Enter a name between 1 and 60 characters."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Your home",
+        "description": "Manage paired devices and permissions in FreySense in the sidebar.",
+        "data": {
+          "name": "Home name"
+        }
+      }
+    },
+    "error": {
+      "invalid_name": "Choose a shorter name without links."
+    }
+  }
+}

@@ -1,0 +1,621 @@
+"""Device grants and short-lived invitations live only on this Home Assistant."""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import random
+import time
+from dataclasses import dataclass, field
+
+from . import wire as w
+from .catalog import valid_user
+from .crypto import Signer, code, comparison, control_key, encode, new_id, public, verify_command
+from .link import RELAY, Link
+from .permissions import label
+
+
+@dataclass
+class Invitation:
+    id: str
+    admin: str
+    user: str
+    grants: dict
+    title: str
+    home: Signer = field(default_factory=Signer.generate)
+    temporary: Signer = field(default_factory=Signer.generate)
+    expiry: int = field(default_factory=lambda: int(time.time()) + 120)
+    link: Link | None = None
+    task: asyncio.Task | None = None
+    candidate: dict | None = None
+    confirmed: bool = False
+    consumed: bool = False
+    compare: str | None = None
+
+    def valid(self):
+        return not self.consumed and int(time.time()) < self.expiry
+
+
+class Manager:
+    def __init__(self, http, catalog, store, home_name, *, url=RELAY):
+        self.http, self.catalog, self.store, self.home_name = http, catalog, store, home_name
+        self.url = url
+        self.devices = {}
+        self.pending = {}
+        self.persist = asyncio.Lock()
+        self.closed = False
+        self.backing_up = False
+        self.restore_notice = False
+
+    async def load(self):
+        stored = await self.store.async_load() or {"devices": {}}
+        self.restore_notice = stored.get("detached") is True
+        if self.restore_notice:
+            return
+        for uid, record in stored["devices"].items():
+            if record.get("disabled"):
+                continue
+            self.devices[uid] = Peer(self, uid, record)
+
+    def start_ready(self):
+        for peer in self.devices.values():
+            if peer.enabled and peer.task is None:
+                peer.start()
+
+    async def renamed(self, old, new):
+        entry = self.catalog.entities.async_get(new)
+        if not entry or not old or not new:
+            return
+        key = self.catalog.uid(new, entry)
+        touched = False
+        for peer in self.devices.values():
+            grant = peer.record["grants"].get(key)
+            if not peer.enabled or not grant or grant["entity"] != old:
+                continue
+            # Only follow the exact registry identity. Never follow a replacement
+            # entity by its display name or old entity_id. Reset history at rename.
+            grant["entity"] = new
+            grant["epoch"] = new_id()
+            grant["since"] = int(time.time()) + 1
+            peer.index()
+            peer.changed(None)
+            touched = True
+        if touched:
+            await self.save()
+
+    async def stop(self):
+        self.closed = True
+        tasks = [p.task for p in [*self.devices.values(), *self.pending.values()] if p.task]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self.pending.clear()
+
+    async def _verified_write(self, payload):
+        # Store can log failures without propagating them. Check a fresh generation.
+        payload["generation"] = new_id()
+        try:
+            await self.store.async_save(payload)
+            if await self.store.async_load() != payload:
+                raise OSError("Local storage verification failed")
+        except Exception:  # noqa: BLE001 - prevent Home Assistant storage errors leaking private paths or records
+            raise OSError("Local storage unavailable") from None
+
+    async def _write_devices(self):
+        devices = {k: p.record for k, p in self.devices.items() if not p.record.get("disabled")}
+        await self._verified_write({"devices": copy.deepcopy(devices)})
+        self.restore_notice = False
+
+    async def save(self):
+        async with self.persist:
+            # No pairing keys can be written to the file while HA copies its
+            # contents. Changes (including revocations) stay live in memory.
+            if not self.backing_up:
+                await self._write_devices()
+
+    async def before_backup(self):
+        async with self.persist:
+            if self.backing_up or self.closed:
+                return
+            self.backing_up = True
+            try:
+                await self._verified_write(
+                    {"devices": {}, "detached": bool(self.devices) or self.restore_notice}
+                )
+            except BaseException:
+                self.backing_up = False
+                raise
+
+    async def after_backup(self):
+        async with self.persist:
+            if not self.backing_up or self.closed:
+                return
+            try:
+                # The live collection may have lost a pairing during the backup.
+                # Never write an older snapshot over a revocation.
+                if self.devices or not self.restore_notice:
+                    await self._write_devices()
+            finally:
+                self.backing_up = False
+
+    def changed(self, eid):
+        for peer in self.devices.values():
+            peer.changed(eid)
+
+    async def invite(self, admin, user, choices, title):
+        w.require(valid_user(user) and not self.closed and not self.backing_up and len(self.pending) < 8)
+        grants = await self.catalog.validate(user, choices)
+        w.require(valid_user(user) and not self.closed and not self.backing_up and len(self.pending) < 8)
+        w.require(isinstance(title, str) and 1 <= len(title.strip()) <= 60 and label(title) == title)
+        ticket = Invitation(new_id(), admin, user.id, grants, title.strip())
+        self.pending[ticket.id] = ticket
+        ticket.task = asyncio.create_task(self._listen(ticket))
+        return {
+            "id": ticket.id,
+            "until": ticket.expiry,
+            "code": code(ticket.expiry, ticket.home, ticket.temporary),
+        }
+
+    async def _listen(self, ticket):
+        async def message(m):
+            w.require(ticket.valid() and m.kind == w.DATA)
+            data = m.payload
+            if ticket.candidate is None:
+                w.require(data["t"] == "propose")
+                phone = w.dec(data["phone"], 32)
+                push = w.dec(data["push"], 32)
+                action = w.dec(data["control"], 65)
+                control_key(action)
+                w.require(len({phone, push, public(ticket.home), public(ticket.temporary), bytes(32)}) == 5)
+                ticket.candidate = {
+                    "phone": data["phone"],
+                    "push": data["push"],
+                    "control": data["control"],
+                }
+                ticket.compare = comparison(ticket.link.channel.sid, phone, push, action)
+                await ticket.link.send(
+                    {
+                        "t": "review",
+                        "read": len(ticket.grants),
+                        "controlCount": sum(bool(g["actions"]) for g in ticket.grants.values()),
+                        "actions": sorted({a for g in ticket.grants.values() for a in g["actions"]}),
+                    }
+                )
+            else:
+                w.require(
+                    not ticket.confirmed and data["t"] == "confirm" and data["compare"] == ticket.compare
+                )
+                ticket.confirmed = True
+
+        try:
+            async with asyncio.timeout(max(0, ticket.expiry - time.time())):
+                while ticket.valid() and not ticket.candidate:
+                    ticket.link = Link(self.http, ticket.home, public(ticket.temporary), url=self.url)
+                    try:
+                        await ticket.link.run(message)
+                    except Exception:  # noqa: BLE001 - failed handshakes must not log secrets
+                        if ticket.candidate:
+                            break
+                    if not ticket.candidate:
+                        await asyncio.sleep(random.uniform(1, 3))
+        except TimeoutError:
+            pass
+        finally:
+            self.pending.pop(ticket.id, None)
+
+    def invitation(self, admin, uid):
+        ticket = self.pending.get(uid)
+        w.require(ticket and ticket.valid() and ticket.admin == admin)
+        return ticket
+
+    def status(self, admin, uid):
+        ticket = self.invitation(admin, uid)
+        return {
+            "compare": ticket.compare,
+            "confirmed": ticket.confirmed,
+            "online": bool(ticket.link and ticket.link.connected.is_set()),
+            "until": ticket.expiry,
+        }
+
+    async def decide(self, admin, uid, accept=False, match=None):
+        ticket = self.invitation(admin, uid)
+        if accept:
+            w.require(
+                ticket.confirmed
+                and ticket.candidate
+                and ticket.link.ready.is_set()
+                and isinstance(match, str)
+                and ticket.compare == match
+            )
+        ticket.consumed = True
+        try:
+            if not accept:
+                if ticket.link and ticket.link.ready.is_set():
+                    await ticket.link.send({"t": "denied"})
+                return
+            user = await self.catalog.get_user({"user": ticket.user})
+            w.require(valid_user(user) and int(time.time()) < ticket.expiry)
+            grants = await self.catalog.validate(user, list(ticket.grants.values()))
+            w.require(
+                not self.closed
+                and not self.backing_up
+                and valid_user(user)
+                and int(time.time()) < ticket.expiry
+            )
+            record = {
+                "title": ticket.title,
+                "user": ticket.user,
+                "grants": grants,
+                **ticket.candidate,
+                "private": w.enc(ticket.home.private_bytes_raw()),
+                "rules": {},
+                "progress": {},
+                "destinations": {},
+            }
+            peer = Peer(self, uid, record)
+            self.devices[uid] = peer
+            try:
+                await self.save()
+            except BaseException:
+                self.devices.pop(uid, None)
+                raise
+            peer.start()
+            # Both people have confirmed the comparison and the new record is
+            # durable. Never turn a lost transport receipt into a second grant.
+            try:
+                await ticket.link.send({"t": "approved", "name": self.home_name}, wait=True)
+            except asyncio.CancelledError:
+                if asyncio.current_task().cancelling():
+                    raise
+                return False
+            except TimeoutError, OSError, ValueError, RuntimeError:
+                return False
+            return True
+        finally:
+            if ticket.task:
+                ticket.task.cancel()
+            self.pending.pop(uid, None)
+
+    async def modify(self, uid, choices):
+        peer = self.devices[uid]
+        grants = await self.catalog.validate(await self.catalog.get_user(peer.record), choices)
+        old = peer.record["grants"]
+        for key in grants.keys() & old.keys():
+            grants[key]["since"] = old[key]["since"]
+        # Apply revocation synchronously before any further await. Drop removed rules as well.
+        w.require(
+            self.devices.get(uid) is peer
+            and peer.enabled
+            and peer.access_ready.is_set()
+            and not self.backing_up
+        )
+        peer.access_ready.clear()
+        peer.record["grants"] = grants
+        peer.record["rules"] = {i: r for i, r in peer.record["rules"].items() if r["target"] in grants}
+        peer.record["progress"] = {
+            i: r
+            for i, r in peer.record["progress"].items()
+            if all(
+                not r.get(k) or r[k] in grants for k in ("target", "level", "power", "goal", "remaining")
+            )
+        }
+        peer.alerts.trim()
+        peer.index()
+        peer.changed(None)
+        try:
+            await self.save()
+        except BaseException:
+            peer.record["disabled"] = True
+            peer.record["grants"].clear()
+            peer.record["destinations"].clear()
+            peer.error = "storage"
+            if peer.task:
+                peer.task.cancel()
+            raise
+        finally:
+            peer.access_ready.set()
+
+    async def revoke(self, uid):
+        peer = self.devices[uid]
+        peer.record["disabled"] = True
+        peer.record["grants"].clear()
+        peer.record["destinations"].clear()
+        peer.changed(None)
+        try:
+            await self.save()
+            self.devices.pop(uid, None)
+            if peer.link and peer.link.ready.is_set():
+                try:
+                    async with asyncio.timeout(2):
+                        await peer.link.send({"t": "revoked"}, wait=True)
+                except asyncio.CancelledError:
+                    if asyncio.current_task().cancelling():
+                        raise
+                    peer.error = "disconnected"
+                except Exception:  # noqa: BLE001 - never include remote error payloads in logs
+                    peer.error = "disconnected"
+        finally:
+            if peer.task:
+                peer.task.cancel()
+                await asyncio.gather(peer.task, return_exceptions=True)
+
+    def overview(self):
+        return [
+            {
+                "id": k,
+                "title": p.record["title"],
+                "user": p.record["user"],
+                "count": len(p.record["grants"]),
+                "online": bool(p.link and p.link.ready.is_set()),
+                "connected": bool(p.link and p.link.connected.is_set()),
+                "last": p.last,
+                "error": p.error,
+            }
+            for k, p in self.devices.items()
+        ]
+
+
+class Peer:
+    def __init__(self, owner, uid, record):
+        self.owner, self.uid, self.record = owner, uid, record
+        self.catalog = owner.catalog
+        self.link = self.task = None
+        self.last = 0
+        self.error = None
+        self.dirty = asyncio.Event()
+        self.access_ready = asyncio.Event()
+        self.access_ready.set()
+        self.full = True
+        self.keys = set()
+        self.visible = {}
+        self.serial = 0
+        self.recent = {}
+        self.last_query = 0.0
+        self.last_action = 0.0
+        self.index()
+        from .alerts import Alerts
+
+        self.alerts = Alerts(self)
+
+    def index(self):
+        self.by_entity = {g["entity"]: k for k, g in self.record["grants"].items()}
+
+    def start(self):
+        self.task = asyncio.create_task(self.connect())
+
+    def changed(self, eid):
+        if eid is None:
+            self.full = True
+        elif eid in self.by_entity:
+            self.keys.add(self.by_entity[eid])
+        else:
+            return
+        self.dirty.set()
+        if hasattr(self, "alerts"):
+            self.alerts.wake.set()
+
+    @property
+    def enabled(self):
+        return not self.owner.closed and not self.record.get("disabled")
+
+    async def connect(self):
+        attempts = 0
+        alert_task = asyncio.create_task(self.alerts.run())
+        try:
+            while self.enabled:
+                self.link = Link(
+                    self.owner.http,
+                    Signer.from_private_bytes(w.dec(self.record["private"], 32)),
+                    w.dec(self.record["phone"], 32),
+                    url=self.owner.url,
+                )
+                self.serial = 0
+                self.visible.clear()
+                start = time.monotonic()
+                event_task = asyncio.create_task(self.publish())
+                try:
+                    await self.link.run(self.dispatch, self.ready)
+                except Exception:  # noqa: BLE001 - isolate individual devices and avoid recording private state
+                    self.error = "disconnected"
+                finally:
+                    event_task.cancel()
+                    await asyncio.gather(event_task, return_exceptions=True)
+                if time.monotonic() - start > 20:
+                    attempts = 0
+                pause = min(45, 0.6 * 2 ** min(7, attempts))
+                await asyncio.sleep(random.uniform(pause / 2, pause))
+                attempts += 1
+        finally:
+            alert_task.cancel()
+            await asyncio.gather(alert_task, return_exceptions=True)
+            self.link = None
+
+    async def ready(self):
+        self.error = None
+        self.last = int(time.time())
+        self.changed(None)
+
+    async def publish(self):
+        await self.link.ready.wait()
+        try:
+            check_at = time.monotonic() + 15
+            while self.enabled:
+                try:
+                    async with asyncio.timeout(max(0.01, check_at - time.monotonic())):
+                        await self.dirty.wait()
+                        await asyncio.sleep(0.12)
+                except TimeoutError:
+                    pass
+                self.dirty.clear()
+                await self.access_ready.wait()
+                if not self.enabled:
+                    return
+                user = await self.catalog.get_user(self.record)
+                if not valid_user(user):
+                    await self.link.send({"t": "revoked"}, wait=True)
+                    await self.link.close()
+                    return
+                if time.monotonic() >= check_at:
+                    check_at = time.monotonic() + 15
+                    # Re-evaluate silent items locally. Never retransmit a large
+                    # house on a timer. The client receives only actual changes.
+                    for idx, key in enumerate(tuple(self.record["grants"])):
+                        if self.full or not self.enabled or not self.access_ready.is_set():
+                            break
+                        if idx and idx % 80 == 0:
+                            await asyncio.sleep(0)
+                        current = self.catalog.current(user, self.record, key)
+                        if self.visible.get(key) != current:
+                            self.keys.add(key)
+                if not self.access_ready.is_set() or (not self.full and not self.keys):
+                    continue
+                full, self.full = self.full, False
+                selected = list(self.record["grants"]) if full else list(self.keys)
+                self.keys.clear()
+                self.serial += 1
+                token = self.serial
+                section = []
+                removed = []
+                membership_changed = False
+                if full:
+                    self.visible.clear()
+                length = 0
+                index = 0
+
+                async def emit(last, *, snapshot=full, batch_id=token, reader=user):
+                    nonlocal length, index, section, removed
+                    if self.enabled and not self.full:
+                        await self.link.send(
+                            {
+                                "t": "snapshot" if snapshot else "delta",
+                                "version": batch_id,
+                                "part": index,
+                                "final": last,
+                                "items": section,
+                                "removed": removed,
+                                "name": self.owner.home_name if snapshot and index == 0 else "",
+                            },
+                            permitted=lambda: (
+                                self.enabled
+                                and not self.full
+                                and self.access_ready.is_set()
+                                and valid_user(reader)
+                                and all(
+                                    self.catalog.readable(reader, self.record, row["id"]) for row in section
+                                )
+                            ),
+                        )
+                        for row in section:
+                            self.visible[row["id"]] = row
+                        for hidden in removed:
+                            self.visible.pop(hidden, None)
+                    length = 0
+                    index += 1
+                    section = []
+                    removed = []
+
+                for key in selected:
+                    if not self.enabled or self.full:
+                        break
+                    item = self.catalog.current(user, self.record, key)
+                    if not full and (item is not None) != (key in self.visible):
+                        membership_changed = True
+                    if item:
+                        size = len(encode(item))
+                        if length + size > 41000:
+                            await emit(False)
+                            user = await self.catalog.get_user(self.record)
+                            item = self.catalog.current(user, self.record, key)
+                        if item:
+                            section.append(item)
+                            length += size + 1
+                    if not item and not full:
+                        removed.append(key)
+                        length += 32
+                    if length >= 38000 or len(section) + len(removed) >= 80:
+                        await emit(False)
+                        await asyncio.sleep(0)
+                        user = await self.catalog.get_user(self.record)
+                if self.full:
+                    # Partial batches are discarded by a fresh authenticated snapshot.
+                    continue
+                await emit(True)
+                if self.enabled and (full or membership_changed):
+                    # An integration that starts late may also restore a rule
+                    # or progress source after the initial snapshot.
+                    await self.alerts.settings(user)
+        except Exception:  # noqa: BLE001 - fail closed and never log private entity data
+            if self.enabled:
+                self.error = "sync"
+                await self.link.close()
+            # During revocation the administrator's task owns the socket until
+            # the signed revocation notice has been acknowledged or timed out.
+
+    async def dispatch(self, msg):
+        await self.access_ready.wait()
+        if not self.enabled:
+            # No service or state is exposed while the final notice drains.
+            return
+        w.require(int(time.time()) < msg.expires)
+        data = msg.payload
+        kind = data["t"]
+        if kind == "command":
+            cmd = verify_command(
+                data, self.link.channel.sid, w.dec(self.record["control"], 65), msg.expires
+            )
+            now = time.monotonic()
+            self.recent = {k: t for k, t in self.recent.items() if now - t < 90}
+            if cmd["id"] in self.recent or now - self.last_action < 0.25:
+                result = "denied"
+            else:
+                self.recent[cmd["id"]] = self.last_action = now
+                try:
+                    async with asyncio.timeout(7):
+                        result = await self.catalog.act(self.record, cmd)
+                except ValueError, TypeError, KeyError:
+                    result = "denied"
+                except Exception:  # noqa: BLE001 - a third-party service may have already applied the command
+                    result = "unknown"
+            if self.enabled:
+                await self.link.send({"t": "result", "id": cmd["id"], "status": result})
+                self.changed(self.record["grants"].get(cmd["target"], {}).get("entity"))
+            return
+        if kind == "disconnect":
+            asyncio.create_task(self.owner.revoke(self.uid))
+            return
+        user = await self.catalog.get_user(self.record)
+        w.require(valid_user(user) and self.enabled)
+        if kind == "sync":
+            w.require(time.monotonic() - self.last_query >= 0.7)
+            self.last_query = time.monotonic()
+            self.changed(None)
+        elif kind == "history":
+            key = data["target"]
+            response = {"t": "history", "target": key, "id": data["id"], "status": "unavailable"}
+            grant = self.record["grants"].get(key)
+            epoch = grant and grant["epoch"]
+            if time.monotonic() - self.last_query > 0.3:
+                self.last_query = time.monotonic()
+                try:
+                    points = await self.catalog.history(self.record, key, data["hours"])
+                    if points is not None:
+                        response.update(points=points, status="ok")
+                except Exception:  # noqa: BLE001 - a recorder error must not expose database details
+                    response["status"] = "unavailable"
+            if self.enabled:
+                # The recorder and socket can both be slow. Recheck the
+                # grant after waiting for send capacity as well.
+                def permitted():
+                    if response["status"] != "ok":
+                        return self.enabled
+                    return (
+                        self.enabled
+                        and self.access_ready.is_set()
+                        and self.record["grants"].get(key) is grant
+                        and grant["epoch"] == epoch
+                        and self.catalog.readable(user, self.record, key, allow_sensitive=False)
+                    )
+
+                await self.link.send(response, permitted=permitted)
+        else:
+            await self.alerts.handle(user, data)

@@ -1,0 +1,23 @@
+{
+  "domain": "freysense",
+  "name": "FreySense",
+  "codeowners": [
+    "@publishmusic"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "frontend",
+    "http",
+    "panel_custom",
+    "websocket_api"
+  ],
+  "documentation": "https://freysense.com/help/",
+  "integration_type": "service",
+  "iot_class": "cloud_push",
+  "issue_tracker": "https://github.com/publishmusic/freysense-home-assistant/issues",
+  "requirements": [
+    "segno==1.6.6"
+  ],
+  "single_config_entry": true,
+  "version": "1.0.1"
+}
