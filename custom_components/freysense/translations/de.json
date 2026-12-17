@@ -11,7 +11,8 @@
       }
     },
     "abort": {
-      "single_instance_allowed": "FreySense ist bereits eingerichtet."
+      "single_instance_allowed": "FreySense ist bereits eingerichtet.",
+      "update_core": "FreySense benötigt Home Assistant ab 2026.11 mit integriertem Marketplace. Aktualisiere Home Assistant auf die aktuelle stabile Version."
     },
     "error": {
       "invalid_name": "Bitte einen Namen mit 1 bis 60 Zeichen eingeben."

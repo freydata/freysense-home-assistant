@@ -8,8 +8,9 @@ import segno
 import voluptuous as vol
 from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP, EVENT_STATE_CHANGED
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, EVENT_STATE_CHANGED, MAJOR_VERSION, MINOR_VERSION
 from homeassistant.core import callback
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
@@ -21,6 +22,7 @@ from .manager import Manager
 DOMAIN = "freysense"
 PANEL = "/freysense-resources/panel-1.js"
 STORE = "freysense.devices"
+SUPPORTS_MARKETPLACE = (MAJOR_VERSION, MINOR_VERSION) >= (2026, 11)
 
 
 async def async_setup(hass, config):
@@ -32,6 +34,10 @@ async def async_setup(hass, config):
 
 
 async def async_setup_entry(hass, entry):
+    if not SUPPORTS_MARKETPLACE:
+        raise ConfigEntryError(
+            "FreySense requires Home Assistant 2026.11 or later. Update to the latest stable release."
+        )
     manager = Manager(
         async_get_clientsession(hass),
         Catalog(hass),
@@ -149,7 +155,7 @@ async def admin(hass, connection, msg):
             "storage_unavailable",
             "Check local storage, then review and retry the change before restarting.",
         )
-    except ValueError, TypeError, KeyError, AttributeError:
+    except (ValueError, TypeError, KeyError, AttributeError):
         connection.send_error(msg["id"], "invalid_request", "Check access, connection and expiration.")
 
 

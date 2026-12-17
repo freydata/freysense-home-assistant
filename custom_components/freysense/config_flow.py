@@ -4,6 +4,7 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.core import callback
 
+from . import SUPPORTS_MARKETPLACE
 from .permissions import label
 
 
@@ -23,6 +24,8 @@ class FreySenseFlow(config_entries.ConfigFlow, domain="freysense"):
     VERSION = 1
 
     async def async_step_user(self, user_input=None):
+        if not SUPPORTS_MARKETPLACE:
+            return self.async_abort(reason="update_core")
         if self._async_current_entries():
             return self.async_abort(reason="single_instance_allowed")
         await self.async_set_unique_id("freysense")

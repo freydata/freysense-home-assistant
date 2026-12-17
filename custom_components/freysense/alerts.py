@@ -36,7 +36,7 @@ def num(v):
     try:
         n = float(v)
         return n if math.isfinite(n) else None
-    except ValueError, TypeError:
+    except (ValueError, TypeError):
         return None
 
 
@@ -257,9 +257,12 @@ def retain_metrics(sample, previous):
         # iOS freezes the final card. Keep only the last confirmed charge
         # level of this same run, with its own time and no effect on goal
         # detection. Never present an old rate or duration after the end.
-        if sample["kind"] == "charge" and "level" not in sample:
-            if saved := last_metric(previous, "level"):
-                sample["retained"] = {"level": saved}
+        if (
+            sample["kind"] == "charge"
+            and "level" not in sample
+            and (saved := last_metric(previous, "level"))
+        ):
+            sample["retained"] = {"level": saved}
         return sample
     retained = {}
     for field in UNITS:
@@ -384,7 +387,7 @@ class Alerts:
             try:
                 w.dec(uid, 16)
                 self.active[key] = (uid, {})
-            except ValueError, TypeError:
+            except (ValueError, TypeError):
                 self.run_ids.pop(key, None)
         self.last_live = {}
         # Latest local observation is independent of the last transmission.
@@ -642,7 +645,7 @@ class Alerts:
                 else:
                     raise ValueError
             w.require(self.peer.enabled)
-        except ValueError, KeyError, TypeError, OSError:
+        except (ValueError, KeyError, TypeError, OSError):
             if t == "destination" and isinstance(obj.get("receipt"), str) and len(obj["receipt"]) <= 24:
                 await self.peer.link.send(
                     {"t": "destinationStatus", "id": obj["receipt"], "status": "denied"}
@@ -690,7 +693,7 @@ class Alerts:
                     and (permitted is None or permitted())
                 ),
             )
-        except Exception, asyncio.CancelledError:
+        except (Exception, asyncio.CancelledError):
             if asyncio.current_task().cancelling():
                 raise
             return False

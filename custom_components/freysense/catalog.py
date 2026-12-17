@@ -364,7 +364,7 @@ class Catalog:
         for row in rows.get(entity, []):
             try:
                 value = float(row.state)
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 continue
             if number(value) and start <= row.last_updated <= end:
                 points.append([int(row.last_updated.timestamp() * 1000), value])

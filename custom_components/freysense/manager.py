@@ -332,7 +332,7 @@ class Manager:
                 if asyncio.current_task().cancelling():
                     raise
                 return False
-            except TimeoutError, OSError, ValueError, RuntimeError:
+            except (TimeoutError, OSError, ValueError, RuntimeError):
                 return False
             return True
         finally:
@@ -715,7 +715,7 @@ class Peer:
                 try:
                     async with asyncio.timeout(7):
                         result = await self.catalog.act(self.record, cmd)
-                except ValueError, TypeError, KeyError:
+                except (ValueError, TypeError, KeyError):
                     result = "denied"
                 except Exception:  # noqa: BLE001 - a third-party service may have already applied the command
                     result = "unknown"

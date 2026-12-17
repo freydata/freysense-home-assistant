@@ -2,26 +2,29 @@
 
 Share selected readings with FreySense on iPhone or iPad. Each device has its own permissions. You can show a lamp’s state, for example, and separately allow switching it on or off.
 
-Use the current stable Home Assistant release, **2026.12.2 or later**, and the FreySense app on iOS or iPadOS 17.2 or later. Both need internet access. The technical compatibility floor of 2026.11.0 predates a critical Home Assistant security update. Check [FreySense](https://freysense.com/) for app availability before installing. This independent community integration is maintained separately from Home Assistant.
+Use the latest stable Home Assistant release, **2026.12.2 or newer**, and FreySense on iOS or iPadOS 17.2 or later. Both need internet access. This integration is designed for Home Assistant with the built-in Marketplace (Core 2026.11 and later). Older builds predate a critical security fix. Check [FreySense](https://freysense.com/) for app availability.
 
-## Install
+## Install via Marketplace
 
-1. Sign in as an administrator. Use the current stable release of Home Assistant.
-2. Follow the [current installation guide](https://freysense.com/help/) for your installation type. On Home Assistant OS you can open the `config` folder with the Samba share app on your home network. On Container use the host storage mounted at `/config`. Choose just one of the methods below.
-3. After copying, go to **Settings → System** and use the power icon to **Restart Home Assistant**. Choose a time when automations can be interrupted. After a first install, go to **Settings → Devices & services → Add integration**, select **FreySense** and check your home name. Select **Submit → Finish**.
+1. Open the [installation guide](https://freysense.com/help/) on your home network. Choose **Install via Marketplace** if available. You need administrator access in Home Assistant and a GitHub connection for this custom repository.
+2. Open the link, select your instance and check that the source is **publishmusic/freysense-home-assistant** and the type is **Integration**. Add the repository and install FreySense. Restart Home Assistant when prompted.
+3. Go to **Settings → Devices & services → Add integration**. Select **FreySense**, check your home name, then choose **Submit → Finish**. If FreySense is already in your sidebar, go straight to pairing.
 
 <!-- ha-marketplace:exclude-start -->
-### Git or ZIP
+## Manual alternatives for Mac and Windows
 
-Clone this release into a new working directory on a computer that can access your Home Assistant configuration folder.
+Use one method only. Neither manual method requires a GitHub account.
+
+- **ZIP** — [Download FreySense 1.0.7](https://freysense.com/downloads/freysense-1.0.7.zip), verify its [SHA-256 checksum](https://freysense.com/downloads/freysense-1.0.7.zip.sha256) and extract it. On Mac, double-click the archive. On Windows, right-click and choose **Extract All**.
+- **Git** — In a new, empty folder, open Terminal on Mac or PowerShell on Windows. With Git installed, run the following command. The message about a detached HEAD is expected when using a release tag.
 
 ```sh
-git clone --branch v1.0.6 https://freysense.com/git/freysense-home-assistant.git
+git clone --branch v1.0.7 --config core.autocrlf=false https://freysense.com/git/freysense-home-assistant.git
 ```
 
-Alternatively, [download the ZIP](https://freysense.com/downloads/freysense-1.0.6.zip) and extract it. Verify the [SHA-256 checksum](https://freysense.com/downloads/freysense-1.0.6.zip.sha256) before you install.
+Open the extracted folder or the `freysense-home-assistant` folder in Finder or File Explorer. In `custom_components`, copy just the `freysense` folder. On Home Assistant OS, access your `config` folder with the Samba share app. On Container, use the host storage mounted at `/config`. Next to `configuration.yaml`, open or create `custom_components` and paste `freysense` there. Check for `custom_components/freysense/manifest.json`. For an update, replace only the `freysense` folder.
 
-Copy only `custom_components/freysense` into the configuration folder next to `configuration.yaml`, keeping the `custom_components` parent. You should have `custom_components/freysense/manifest.json`. To update, replace just the FreySense folder. Restart and finish step 3. Never install two copies. The terminal Git URL cannot be used in the Home Assistant Marketplace.
+Under **Settings → System**, use the power icon to **Restart Home Assistant**. Choose a time when automations can be interrupted. For a first installation, follow step 3 above. The Git command is for your computer only. The Marketplace uses the GitHub repository.
 <!-- ha-marketplace:exclude-end -->
 
 ## Pair a device
@@ -47,14 +50,20 @@ Home Assistant keeps local pairing keys, permissions and preferences. Protect yo
 
 ## Einrichtung auf Deutsch
 
-1. Melde dich als Administrator an. Lade das [ZIP-Archiv](https://freysense.com/de/help/#download) oder nutze den Git-Befehl oben auf einem Computer mit Zugriff auf das Konfigurationsverzeichnis.
-2. Entpacke die ZIP-Datei, falls du diesen Weg gewählt hast. Kopiere den Ordner `custom_components/freysense` in den Konfigurationsordner neben `configuration.yaml`. Die Datei `custom_components/freysense/manifest.json` muss dort vorhanden sein. Ersetze bei einem Update nur den FreySense-Ordner. Starte Home Assistant neu.
+1. Nutze eine aktuelle stabile Version mit integriertem Marketplace (ab 2026.11). Wegen eines Sicherheitsupdates empfehlen wir mindestens 2026.12.2. Melde dich als Administrator an.
+2. Öffne die [Einrichtungsanleitung](https://freysense.com/de/help/) im Heimnetz. Wähle **Über Marketplace installieren**, wenn verfügbar. Verbinde Home Assistant bei Bedarf mit GitHub. Prüfe **publishmusic/freysense-home-assistant** und **Integration**, füge die Quelle hinzu und installiere FreySense. Starte Home Assistant bei Aufforderung neu.
 3. Wähle **Einstellungen → Geräte & Dienste → Integration hinzufügen → FreySense** und benenne dein Zuhause.
 4. Öffne **FreySense** in der Seitenleiste. Wähle das Gerät, ein aktives Konto mit Fernzugriff und die gewünschten Werte aus. Erlaube jede Steuerung separat.
 5. Erstelle einen Kopplungscode. Öffne in der App **Zuhause verbinden → FreySense ist installiert**. Scanne den QR-Code oder füge den Code innerhalb von zwei Minuten ein.
 6. Vergleiche alle sechs Ziffern. Stimmen sie überein, bestätige zuerst auf dem Mobilgerät und anschließend in Home Assistant. Bei Abweichungen brich auf beiden Seiten ab.
 
 Unter **FreySense** kannst du Rechte ändern und den Zugang eines verlorenen Geräts sofort entziehen. Vor einer Deinstallation alle Zugriffe entziehen und die Geräte lokal entkoppeln. Bei aktiver Integration bleiben Kopplungen aus Sicherungen mit den Home-Assistant-Sicherungshooks ausgeschlossen. Nach einer Wiederherstellung oder einem Absturz während der Sicherung kann eine neue Kopplung nötig sein. In älteren Sicherungen, Dateikopien oder Sicherungen ohne diese Schritte können frühere Schlüssel und Berechtigungen liegen. Lass das wiederhergestellte System in solchen Fällen zunächst offline und entferne den FreySense-Integrationseintrag. [Einrichtung](https://freysense.com/de/help/) · [Datenschutz](https://freysense.com/de/privacy/)
+
+<!-- ha-marketplace:exclude-start -->
+### Manuell installieren
+
+Ohne GitHub-Konto kannst du die [ZIP-Anleitung](https://freysense.com/de/help/zip/) oder die [Git-Anleitung](https://freysense.com/de/help/git/) für Mac und Windows verwenden. Entscheide dich für einen Weg. Bei Git gilt derselbe Befehl für Terminal und PowerShell. Öffne anschließend im Finder oder Explorer den Ordner `custom_components` und kopiere nur `freysense`. Im Konfigurationsordner von Home Assistant muss neben `configuration.yaml` der Pfad `custom_components/freysense/manifest.json` entstehen. Starte Home Assistant neu und fahre bei Schritt 3 fort.
+<!-- ha-marketplace:exclude-end -->
 
 ### Aktualisierung
 
