@@ -25,11 +25,13 @@ from .permissions import (
     allowed,
     confirmed,
     effective_actions,
+    is_sound_button,
     label,
     normalized,
     number,
     private_value,
     protected_actor,
+    requires_confirmation,
     service,
     string_set,
 )
@@ -107,8 +109,11 @@ class Catalog:
         labels = sorted(label(item.name, 60) for x in tags if (item := self.labels.async_get_label(x)))[:16]
         group = bool(reg and reg.platform == "group")
         category = label(attrs.get("device_class"), 60)
-        sensitive = (
-            domain in PROTECTED
+        supported = allowed(domain, attrs, group, reg=reg) if reg else []
+        known_vehicle = bool(supported and reg.platform == "leapmotor")
+        sound = domain == "button" and is_sound_button(reg) and not category
+        sensitive = not any(requires_confirmation(a) for a in supported) and (
+            (domain in PROTECTED and not sound)
             or protected_actor(domain, device_names)
             or category in ACCESS
             or (domain == "cover" and category not in ("blind", "curtain", "shade", "shutter", "awning"))
@@ -119,11 +124,7 @@ class Catalog:
             and (len(state.state) > 128 or attrs.get("device_class") in ("enum_private", "location"))
         ):
             return None
-        permissions = (
-            allowed(domain, attrs, group)
-            if reg and not sensitive and authorised(user, eid, POLICY_CONTROL)
-            else []
-        )
+        permissions = supported if reg and not sensitive and authorised(user, eid, POLICY_CONTROL) else []
         if grant is not None:
             if sensitive and not grant.get("sensitive"):
                 return None
@@ -151,6 +152,8 @@ class Catalog:
             )
             if number(attrs.get(k))
         }
+        if domain == "number" and known_vehicle:
+            values.update({k: float(attrs[k]) for k in ("min", "max", "step")})
         modes = (
             sorted(SAFE_MODES.intersection(string_set(attrs.get("hvac_modes"))))
             if domain == "climate"
@@ -284,6 +287,11 @@ class Catalog:
         grant = record["grants"].get(key)
         item = self.project(user, grant["entity"], grant) if grant else None
         if item:
+            # A pre-upgrade client cannot sign a device-confirmed action.
+            if record.get("read_only"):
+                item["actions"] = []
+            elif not record.get("presence"):
+                item["actions"] = [a for a in item["actions"] if not requires_confirmation(a)]
             # Never the control revision. Binds unavailable-value history to one read grant.
             item["accessTag"] = grant.get("read_epoch", grant["epoch"])
         # Ordinary events already contain the current report time. A silent
@@ -302,13 +310,21 @@ class Catalog:
 
     async def act(self, record, cmd):
         user = await self.get_user(record)
+        w.require(not record.get("read_only"))
         item = self.current(user, record, cmd["target"])
         w.require(item and item["revision"] == cmd["revision"] and cmd["action"] in item["actions"])
-        w.require(item["state"] not in ("unavailable", "unknown") and int(time.time()) < cmd["until"])
+        # A button's state is its last press time. Unknown is normal before the first press.
+        first_press = item["kind"] in {"button", "input_button"} and item["state"] == "unknown"
+        w.require(
+            (first_press or item["state"] not in ("", "unavailable", "unknown"))
+            and int(time.time()) < cmd["until"]
+        )
         eid = record["grants"][item["id"]]["entity"]
         state = self.hass.states.get(eid)
         action, value = cmd["action"], cmd.get("value")
-        name, params = service(item["kind"], action, state.attributes, value)
+        name, params = service(
+            item["kind"], action, state.attributes, value, reg=self.entities.async_get(eid)
+        )
         w.require(self.hass.services.has_service(item["kind"], name))
         # One explicit target. Never accept device/area/service names from a phone.
         await self.hass.services.async_call(

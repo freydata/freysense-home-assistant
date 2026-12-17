@@ -7,19 +7,19 @@ Use the latest stable Home Assistant release, **2026.12.2 or newer**, and FreySe
 ## Install via Marketplace
 
 1. Open the [installation guide](https://freysense.com/help/) on your home network. Choose **Install via Marketplace**. You need administrator access in Home Assistant and a GitHub connection for this custom repository.
-2. Open the link, select your instance and check that the source is **freydata/freysense-home-assistant** and the type is **Integration**. Add the repository and install FreySense. Restart Home Assistant when prompted.
-3. On first install, setup opens automatically. Check the suggested home name and choose **Submit → Finish**. If setup closed and FreySense is missing from the sidebar, use **Settings → Devices & services → Add integration → FreySense**.
+2. Open the link, select your instance and check that the source is **freydata/freysense-home-assistant** and the type is **Integration**. Add the repository and install FreySense.
+3. Restart Home Assistant if prompted. If FreySense is already configured, open it in the sidebar. If setup opens, confirm the home name with **Submit → Finish**. If no dialog opens and FreySense is missing from Devices & services, choose **Settings → Devices & services → Add integration → FreySense** and confirm the name there. This can happen when you remove FreySense and immediately reinstall it.
 
 <!-- ha-marketplace:exclude-start -->
 ## Manual alternatives for Mac and Windows
 
 Use one method only. Neither manual method requires a GitHub account.
 
-- **ZIP** — [Download FreySense 1.0.9](https://freysense.com/downloads/freysense-1.0.9.zip), verify its [SHA-256 checksum](https://freysense.com/downloads/freysense-1.0.9.zip.sha256) and extract it. On Mac, double-click the archive. On Windows, right-click and choose **Extract All**.
+- **ZIP** — [Download FreySense 1.0.10](https://freysense.com/downloads/freysense-1.0.10.zip), verify its [SHA-256 checksum](https://freysense.com/downloads/freysense-1.0.10.zip.sha256) and extract it. On Mac, double-click the archive. On Windows, right-click and choose **Extract All**.
 - **Git** — In a new, empty folder, open Terminal on Mac or PowerShell on Windows. With Git installed, run the following command. The message about a detached HEAD is expected when using a release tag.
 
 ```sh
-git clone --branch v1.0.9 --config core.autocrlf=false https://freysense.com/git/freysense-home-assistant.git
+git clone --branch v1.0.10 --config core.autocrlf=false https://freysense.com/git/freysense-home-assistant.git
 ```
 
 Open the extracted folder or the `freysense-home-assistant` folder in Finder or File Explorer. In `custom_components`, copy just the `freysense` folder. On Home Assistant OS, access your `config` folder with the Samba share app. On Container, use the host storage mounted at `/config`. Next to `configuration.yaml`, open or create `custom_components` and paste `freysense` there. Check for `custom_components/freysense/manifest.json`. For an update, replace only the `freysense` folder.
@@ -30,11 +30,11 @@ Under **Settings → System**, use the power icon to **Restart Home Assistant**.
 ## Pair a device
 
 1. Open **FreySense** in the Home Assistant sidebar. The first time, you can select devices right away. For another phone, choose **Connect iPhone or iPad**. Under **Options**, you can change the suggested device name and choose a different user with remote access.
-2. Search for a device and turn on sync. **Read & control** is selected when supported. Choose **Read only** to disable actions, or **Customize** to allow specific ones. Sensors share readings only. Check the selection and choose **Create pairing code**.
+2. Search for a device and turn on sync. **Read & control** is selected when supported. Choose **Read only** to disable actions, or **Customize** to allow specific ones. To make the entire connection read-only, use **Options → Entire connection → Read only**. Sensors share readings only. Check the selection and choose **Create pairing code**.
 3. In the FreySense app, choose **Connect your home → FreySense is installed**. Scan the private QR code or paste the one-time code within two minutes. Keep it private.
 4. Compare all six digits on the two screens. If they differ, cancel on both devices. Confirm on the phone or tablet first, then select **Numbers match · Approve** in Home Assistant. Choose your layout and readings in the app, then **Open dashboard**. Compare your first tile with Home Assistant.
 
-For an existing phone, open **FreySense → Permissions** and save changes without pairing again. Commands can trigger automations. Revoke a lost device immediately. Before uninstalling, revoke each pairing and unpair the devices locally. Remove the integration entry in Devices & services, then remove the Marketplace installation or the manual folder. Restart Home Assistant when prompted.
+Edit an existing pairing under **FreySense → Permissions**. Your choices survive an update. For vehicle controls, use iOS build 6 or later. Each command requires device confirmation. A button marked **Accepted** means Home Assistant accepted the request. Check the actual state separately. Commands can trigger automations. Revoke a lost device immediately. Before uninstalling, revoke each pairing and unpair the devices locally. Remove the integration entry in Devices & services, then remove the Marketplace installation or the manual folder. Restart Home Assistant when prompted.
 
 ## Reading updates
 
@@ -51,13 +51,13 @@ Home Assistant keeps local pairing keys, permissions and preferences. Protect yo
 ## Einrichtung auf Deutsch
 
 1. Nutze eine aktuelle stabile Version mit integriertem Marketplace (ab 2026.11). Wegen eines Sicherheitsupdates empfehlen wir mindestens 2026.12.2. Melde dich als Administrator an.
-2. Öffne die [Einrichtungsanleitung](https://freysense.com/de/help/) im Heimnetz. Wähle **Über Marketplace installieren**. Verbinde Home Assistant bei Bedarf mit GitHub. Prüfe **freydata/freysense-home-assistant** und **Integration**, füge die Quelle hinzu und installiere FreySense. Starte Home Assistant bei Aufforderung neu.
-3. Bei der ersten Installation öffnet sich die Einrichtung automatisch. Bestätige den vorgeschlagenen Namen mit **OK → Fertigstellen**. Hast du den Dialog geschlossen und fehlt der Eintrag in der Seitenleiste, wähle **Einstellungen → Geräte & Dienste → Integration hinzufügen → FreySense**.
-4. Öffne **FreySense** in der Seitenleiste. Suche nach einem Gerät und schalte die Synchronisierung ein. Wenn möglich, ist **Lesen & steuern** vorausgewählt. Tippe darauf, um **Nur lesen** zu wählen oder einzelne Aktionen anzupassen. Sensoren liefern nur Messwerte. Unter **Optionen** kannst du den vorgeschlagenen Gerätenamen und das Konto ändern.
+2. Öffne die [Einrichtungsanleitung](https://freysense.com/de/help/) im Heimnetz. Wähle **Über Marketplace installieren**. Verbinde Home Assistant bei Bedarf mit GitHub. Prüfe **freydata/freysense-home-assistant** und **Integration**, füge die Quelle hinzu und installiere FreySense.
+3. Starte Home Assistant bei Aufforderung neu. Ist FreySense schon eingerichtet, öffne es in der Seitenleiste. Öffnet sich die Einrichtung, bestätige den Namen mit **OK → Fertigstellen**. Fehlen Dialog und Eintrag unter Geräte & Dienste, wähle **Einstellungen → Geräte & Dienste → Integration hinzufügen → FreySense** und bestätige dort den Namen. Das kann nach dem Löschen und sofortigen Neuinstallieren nötig sein.
+4. Öffne **FreySense** in der Seitenleiste. Suche nach einem Gerät und schalte die Synchronisierung ein. Wenn möglich, ist **Lesen & steuern** vorausgewählt. Tippe darauf, um **Nur lesen** zu wählen oder einzelne Aktionen anzupassen. Sensoren liefern nur Messwerte. Unter **Optionen → Ganze Verbindung** kannst du für alle Geräte **Nur lesen** wählen.
 5. Erstelle einen Kopplungscode. Öffne in der App **Zuhause verbinden → FreySense ist installiert**. Scanne den QR-Code oder füge den Code innerhalb von zwei Minuten ein.
 6. Vergleiche alle sechs Ziffern. Stimmen sie überein, bestätige zuerst auf dem Mobilgerät und anschließend in Home Assistant. Bei Abweichungen brich auf beiden Seiten ab.
 
-Unter **FreySense → Freigaben** kannst du die Steuerung später ohne neue Kopplung aktivieren. Befehle können Automationen auslösen. Entziehe verlorenen Geräten sofort den Zugriff. Vor einer Deinstallation alle Zugriffe entziehen und die Geräte lokal entkoppeln. Bei aktiver Integration bleiben Kopplungen aus Sicherungen mit den Home-Assistant-Sicherungshooks ausgeschlossen. Nach einer Wiederherstellung oder einem Absturz während der Sicherung kann eine neue Kopplung nötig sein. In älteren Sicherungen, Dateikopien oder Sicherungen ohne diese Schritte können frühere Schlüssel und Berechtigungen liegen. Lass das wiederhergestellte System in solchen Fällen zunächst offline und entferne den FreySense-Integrationseintrag. [Einrichtung](https://freysense.com/de/help/) · [Datenschutz](https://freysense.com/de/privacy/)
+Unter **FreySense → Freigaben** kannst du die Steuerung ohne neue Kopplung ändern. Beim Update bleiben die Freigaben erhalten. Für Fahrzeugaktionen brauchst du iOS-Build 6 oder neuer. Bestätige jede Aktion auf deinem Gerät. **Angenommen** bestätigt nur den Eingang in Home Assistant. Prüfe den tatsächlichen Zustand separat. Befehle können Automationen auslösen. Entziehe verlorenen Geräten sofort den Zugriff. Vor einer Deinstallation alle Zugriffe entziehen und die Geräte lokal entkoppeln. Bei aktiver Integration bleiben Kopplungen aus Sicherungen mit den Home-Assistant-Sicherungshooks ausgeschlossen. Nach einer Wiederherstellung oder einem Absturz während der Sicherung kann eine neue Kopplung nötig sein. In älteren Sicherungen, Dateikopien oder Sicherungen ohne diese Schritte können frühere Schlüssel und Berechtigungen liegen. Lass das wiederhergestellte System in solchen Fällen zunächst offline und entferne den FreySense-Integrationseintrag. [Einrichtung](https://freysense.com/de/help/) · [Datenschutz](https://freysense.com/de/privacy/)
 
 <!-- ha-marketplace:exclude-start -->
 ### Manuell installieren

@@ -150,6 +150,7 @@ class FreyPanel extends HTMLElement {
     const s=this.screen(d.id?t("Freigaben für ","Permissions for ")+d.title:t("Geräte auswählen","Choose devices"));
     const generation=this.generation;
     const chosen=new Map();
+    let readOnly=d.read_only===true;
     const account=el("div","","account"),fields=el("div","","fields");
     const name=el("input");
     if(!d.id){
@@ -214,15 +215,36 @@ class FreyPanel extends HTMLElement {
       busy=true;s.inert=true;
       try{
         if(d.id){
-          await this.api("modify",{device:d.id,choices});
+          await this.api("modify",{device:d.id,choices,read_only:readOnly});
           if(this.generation===generation)await this.overview();
         }else{
-          const result=await this.api("invite",{user:d.user,title:name.value.trim()||d.title,choices});
+          const result=await this.api("invite",{user:d.user,title:name.value.trim()||d.title,choices,read_only:readOnly});
           if(this.generation===generation)this.pair(result)
         }
       }finally{busy=false;s.inert=false}
     },"primary");
-    const actions={on:t("Ein","On"),off:t("Aus","Off"),brightness:t("Helligkeit","Brightness"),color:t("Farbe","Color"),temperature:t("Temperatur","Temperature"),mode:t("Modus","Mode"),speed:t("Stufe","Speed"),open:t("Öffnen","Open"),close:t("Schließen","Close"),position:"Position",play:t("Wiedergabe","Play"),pause:"Pause",volume:t("Lautstärke","Volume"),start:"Start",stop:"Stop",cancel:t("Abbrechen","Cancel"),dock:t("Zur Station","Dock")};
+    const actions={
+      vehicle_on:t("Einschalten","Turn on"),
+      vehicle_off:t("Ausschalten","Turn off"),
+      access_lock:t("Verriegeln","Lock"),access_unlock:t("Entriegeln","Unlock"),access_unlatch:t("Tür öffnen","Open door"),
+      access_press:t("Auslösen","Press"),access_open:t("Öffnen","Open"),access_close:t("Schließen","Close"),access_stop:"Stop",access_position:"Position",
+      vehicle_lock:t("Verriegeln","Lock"),
+      vehicle_unlock:t("Entriegeln","Unlock"),
+      vehicle_level:t("Stufe","Level"),
+      vehicle_limit:t("Ladelimit","Charge limit"),
+      vehicle_refresh_data:t("Daten aktualisieren","Refresh data"),
+      vehicle_unlock_charger:t("Ladestecker entriegeln","Unlock charge plug"),
+      vehicle_open_trunk:t("Kofferraum öffnen","Open trunk"),
+      vehicle_close_trunk:t("Kofferraum schließen","Close trunk"),
+      vehicle_find_vehicle:t("Fahrzeug orten","Locate vehicle"),
+      vehicle_open_sunshade:t("Sonnenblende öffnen","Open sunshade"),
+      vehicle_close_sunshade:t("Sonnenblende schließen","Close sunshade"),
+      vehicle_open_windows:t("Fenster öffnen","Open windows"),
+      vehicle_close_windows:t("Fenster schließen","Close windows"),
+      vehicle_quick_cool:t("Schnell kühlen","Quick cool"),
+      vehicle_quick_heat:t("Schnell heizen","Quick heat"),
+      vehicle_windshield_defrost:t("Frontscheibe enteisen","Defrost windshield"),
+      play_sound:t("Ton abspielen","Play sound"),on:t("Ein","On"),off:t("Aus","Off"),brightness:t("Helligkeit","Brightness"),color:t("Farbe","Color"),temperature:t("Temperatur","Temperature"),mode:t("Modus","Mode"),speed:t("Stufe","Speed"),open:t("Öffnen","Open"),close:t("Schließen","Close"),position:"Position",play:t("Wiedergabe","Play"),pause:"Pause",volume:t("Lautstärke","Volume"),start:"Start",stop:"Stop",cancel:t("Abbrechen","Cancel"),dock:t("Zur Station","Dock")};
     // Group only on HA registry identity. Similar names never imply shared permissions.
     // Individually protected readings and outlets are outside every group grant.
     const individual=i=>i.sensitive||(i.kind==="switch"&&i.category==="outlet");
@@ -231,15 +253,18 @@ class FreyPanel extends HTMLElement {
     const glass=el("span");glass.setAttribute("aria-hidden","true");search.append(glass,query);
     const tools=el("div","","tools");tools.append(filter,scope);
     const selectAll=this.button(t("Alle Treffer übernehmen","Select matches"),()=>{
-      for(const i of visible)if(!individual(i)&&!chosen.has(i.id))chosen.set(i.id,new Set(i.actions));
+      for(const i of visible)if(!individual(i)&&!chosen.has(i.id))chosen.set(i.id,new Set(readOnly?[]:i.actions));
       draw();closeOptions();
     });
     const clear=this.button(t("Treffer abwählen","Deselect matches"),()=>{
       for(const i of visible)chosen.delete(i.id);
       draw();closeOptions();
     });
-    const info=el("small",t("Neue Treffer werden mit verfügbaren Aktionen hinzugefügt. Steckdosen und einzeln geschützte Werte bleiben aus.","New matches include available controls. Outlets and individually protected readings stay off."));
+    const info=el("small",t("Steckdosen und einzeln geschützte Werte bleiben bei der Sammelauswahl aus.","Selecting matches skips outlets and individually protected readings."));
     const bulk=row(selectAll,clear);bulk.classList.add("bulk");
+    const connection=select([["control",t("Lesen & steuern","Read & control")],["read",t("Nur lesen","Read only")]],t("Zugriff für die Verbindung","Connection access"));
+    connection.value=readOnly?"read":"control";
+    if(count)account.append(row(el("strong",t("Ganze Verbindung","Entire connection")),connection));
     account.append(tools,bulk,info);
     const intro=el("div","","intro"),heading=s.querySelector("h2");
     const options=this.button(t("Optionen","Options"),()=>{
@@ -303,7 +328,7 @@ class FreyPanel extends HTMLElement {
         const buttons=row();
         for(const k of first.actions){
           const action=check(actions[k]||k,false,yes=>{
-            const grant=chosen.get(first.id);if(!grant)return;
+            const grant=chosen.get(first.id);if(!grant||readOnly)return;
             if(yes)grant.add(k);else grant.delete(k);
             refresh();notify();
           });
@@ -331,7 +356,7 @@ class FreyPanel extends HTMLElement {
           meta.hidden=!meta.textContent;
         }
         access.hidden=!active.length;
-        mode.hidden=!capable.length;readonly.hidden=!!capable.length;
+        mode.hidden=readOnly||!capable.length;readonly.hidden=!mode.hidden;
         mode.value=!granted.length?"read":all?"control":"custom";
         mode.options[2].textContent=mode.value==="custom"?t("Individuell","Custom"):t("Anpassen …","Customize…");
         edit.hidden=group||mode.value!=="custom"||!fine.hidden;
@@ -344,11 +369,12 @@ class FreyPanel extends HTMLElement {
       };
       sync.onchange=()=>{
         for(const i of members){
-          if(sync.checked)chosen.set(i.id,new Set(i.actions));else chosen.delete(i.id);
+          if(sync.checked)chosen.set(i.id,new Set(readOnly?[]:i.actions));else chosen.delete(i.id);
         }
         update();
       };
       mode.onchange=()=>{
+        if(readOnly)return;
         if(mode.value==="custom"){
           if(group){
             inside.hidden=false;renderMembers();reveal.setAttribute("aria-expanded","true");
@@ -390,10 +416,19 @@ class FreyPanel extends HTMLElement {
       summary();
     };
     query.oninput=filter.onchange=scope.onchange=()=>{page=0;draw()};
-    const hint=count?t("Aktivierte Geräte kannst du auch steuern, wenn sie das unterstützen.","Devices you sync also allow control where supported."):t("Für dieses Konto sind nur Messwerte verfügbar.","Only readings are available for this account.");
+    // A home with no supported actions tells us nothing about the account's role.
+    s.append(intro);
+    const policy=el("small");
+    const explain=()=>{policy.textContent=readOnly?t("Diese Verbindung ist auf „Nur lesen“ eingestellt.","This connection is set to read only."):t("Neue Geräte kannst du direkt steuern, wenn sie Aktionen unterstützen.","New devices include controls where available.")};
+    if(count){explain();s.append(policy)}
+    connection.onchange=()=>{
+      readOnly=connection.value==="read";
+      for(const i of items)if(chosen.has(i.id))chosen.set(i.id,new Set(readOnly?[]:i.actions));
+      explain();draw();
+    };
     commit.append(counter);
     if(d.id||this.hasDevices)commit.append(this.button(t("Zurück","Back"),()=>this.overview()));
-    commit.append(save);s.append(intro,el("p",hint),search,account,activeFilter,list,pager,commit);draw();
+    commit.append(save);s.append(search,account,activeFilter,list,pager,commit);draw();
   }
   pair(inv){
     const t=this.t.bind(this),s=this.screen(t("Gerät koppeln","Pair device")),id=this.generation;

@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, ed25519, x25519
 from cryptography.hazmat.primitives.hpke import AEAD, KDF, KEM, Suite
 
 from . import wire as w
+from .permissions import requires_confirmation
 
 SUITE = Suite(KEM.X25519, KDF.HKDF_SHA256, AEAD.AES_128_GCM)
 Signer = ed25519.Ed25519PrivateKey
@@ -75,14 +76,35 @@ def control_key(raw: bytes):
     return ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), raw)
 
 
-def verify_command(obj: dict, session: bytes, pub: bytes, until: int) -> dict:
-    w.require(set(obj) == {"t", "body", "sig"} and obj["t"] == "command")
+def verify_enrollment(obj: dict, session: bytes, pub: bytes) -> str:
+    """Bind the additional signing key of an existing pairing to this live session."""
+    w.require(set(obj) == {"t", "presence", "sig"} and obj["t"] == "presence")
+    key = w.dec(obj["presence"], 65)
+    control_key(key)
+    w.require(key != pub)
+    control_key(pub).verify(w.dec(obj["sig"]), b"FS1K" + session + key, ec.ECDSA(hashes.SHA256()))
+    return w.enc(key)
+
+
+def verify_command(obj: dict, session: bytes, pub: bytes, until: int, approval=None) -> dict:
+    w.require(obj["t"] == "command")
     raw = w.dec(obj["body"])
     w.require(len(raw) <= 2048)
     control_key(pub).verify(w.dec(obj["sig"]), b"FS1C" + session + raw, ec.ECDSA(hashes.SHA256()))
     command = decode(raw)
-    w.require(command["t"] == "action" and command["until"] == until and int(time.time()) < until)
+    now = int(time.time())
+    w.require(command["t"] == "action" and command["until"] == until and now < until)
     w.dec(command["id"], 16)
+    w.require(isinstance(command["action"], str))
+    if requires_confirmation(command["action"]):
+        w.require(
+            set(obj) == {"t", "body", "sig", "proof"} and approval and approval != pub and until <= now + 15
+        )
+        control_key(approval).verify(
+            w.dec(obj["proof"]), b"FS1P" + session + raw, ec.ECDSA(hashes.SHA256())
+        )
+    else:
+        w.require(set(obj) == {"t", "body", "sig"})
     return command
 
 

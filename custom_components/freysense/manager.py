@@ -10,7 +10,17 @@ from dataclasses import dataclass, field
 
 from . import wire as w
 from .catalog import valid_user
-from .crypto import Signer, code, comparison, control_key, encode, new_id, public, verify_command
+from .crypto import (
+    Signer,
+    code,
+    comparison,
+    control_key,
+    encode,
+    new_id,
+    public,
+    verify_command,
+    verify_enrollment,
+)
 from .link import RELAY, Link
 from .permissions import label
 
@@ -31,6 +41,7 @@ class Invitation:
     confirmed: bool = False
     consumed: bool = False
     compare: str | None = None
+    read_only: bool = False
 
     def valid(self):
         return not self.consumed and int(time.time()) < self.expiry
@@ -206,12 +217,15 @@ class Manager:
         for peer in self.devices.values():
             peer.changed(eid)
 
-    async def invite(self, admin, user, choices, title):
+    async def invite(self, admin, user, choices, title, read_only=False):
         w.require(valid_user(user) and not self.closed and not self.backing_up and len(self.pending) < 8)
         grants = await self.catalog.validate(user, choices)
         w.require(valid_user(user) and not self.closed and not self.backing_up and len(self.pending) < 8)
         w.require(isinstance(title, str) and 1 <= len(title.strip()) <= 60 and label(title) == title)
-        ticket = Invitation(new_id(), admin, user.id, grants, title.strip())
+        w.require(
+            type(read_only) is bool and not (read_only and any(g["actions"] for g in grants.values()))
+        )
+        ticket = Invitation(new_id(), admin, user.id, grants, title.strip(), read_only=read_only)
         self.pending[ticket.id] = ticket
         ticket.task = asyncio.create_task(self._listen(ticket))
         return {
@@ -236,6 +250,11 @@ class Manager:
                     "push": data["push"],
                     "control": data["control"],
                 }
+                if "presence" in data:
+                    presence = w.dec(data["presence"], 65)
+                    control_key(presence)
+                    w.require(presence != action)
+                    ticket.candidate["presence"] = data["presence"]
                 ticket.compare = comparison(ticket.link.channel.sid, phone, push, action)
                 await ticket.link.send(
                     {
@@ -309,6 +328,7 @@ class Manager:
             record = {
                 "title": ticket.title,
                 "user": ticket.user,
+                "read_only": ticket.read_only,
                 "grants": grants,
                 **ticket.candidate,
                 "private": w.enc(ticket.home.private_bytes_raw()),
@@ -340,13 +360,18 @@ class Manager:
                 ticket.task.cancel()
             self.pending.pop(uid, None)
 
-    async def modify(self, uid, choices):
+    async def modify(self, uid, choices, read_only=None):
         peer = self.devices[uid]
         # An empty edit pauses all sharing without losing the device pairing.
         # A fresh invitation still requires at least one approved reading.
         user = await self.catalog.get_user(peer.record)
         w.require(valid_user(user))
         grants = {} if choices == [] else await self.catalog.validate(user, choices)
+        if read_only is None:
+            read_only = peer.record.get("read_only", False)
+        w.require(
+            type(read_only) is bool and not (read_only and any(g["actions"] for g in grants.values()))
+        )
         old = peer.record["grants"]
         for key in grants.keys() & old.keys():
             grants[key]["since"] = old[key]["since"]
@@ -360,6 +385,7 @@ class Manager:
         )
         peer.access_ready.clear()
         peer.record["grants"] = grants
+        peer.record["read_only"] = read_only
         peer.record["rules"] = {i: r for i, r in peer.record["rules"].items() if r["target"] in grants}
         peer.record["progress"] = {
             i: r
@@ -416,6 +442,7 @@ class Manager:
                 "user": p.record["user"],
                 "count": len(p.record["grants"]),
                 "controls": sum(bool(g["actions"]) for g in p.record["grants"].values()),
+                "read_only": p.record.get("read_only", False),
                 "online": bool(p.link and p.link.ready.is_set()),
                 "connected": bool(p.link and p.link.connected.is_set()),
                 "last": p.last,
@@ -709,7 +736,11 @@ class Peer:
         kind = data["t"]
         if kind == "command":
             cmd = verify_command(
-                data, self.link.channel.sid, w.dec(self.record["control"], 65), msg.expires
+                data,
+                self.link.channel.sid,
+                w.dec(self.record["control"], 65),
+                msg.expires,
+                w.dec(self.record["presence"], 65) if self.record.get("presence") else None,
             )
             now = time.monotonic()
             self.recent = {k: t for k, t in self.recent.items() if now - t < 90}
@@ -733,6 +764,19 @@ class Peer:
             return
         user = await self.catalog.get_user(self.record)
         w.require(valid_user(user) and self.enabled)
+        if kind == "presence":
+            key = verify_enrollment(data, self.link.channel.sid, w.dec(self.record["control"], 65))
+            if "presence" in self.record:
+                w.require(self.record["presence"] == key)
+                return
+            self.record["presence"] = key
+            try:
+                await self.owner.save()
+            except BaseException:
+                self.record.pop("presence", None)
+                raise
+            self.changed(None)
+            return
         if kind == "presentation":
             w.require(set(data) == {"t", "kind"} and data["kind"] in ("interactive", "background"))
             self.link.background_only = data["kind"] == "background"

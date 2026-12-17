@@ -140,13 +140,89 @@ def fan_percentages(attrs):
     return tuple(i * 100 // count for i in range(1, count + 1))
 
 
-def allowed(domain, attrs, grouped=False):
+# The integration and translation key are assigned by the HA registry.
+# A user-editable entity ID, label or guessed manufacturer never grants a service.
+VEHICLE_BUTTONS = frozenset(
+    {
+        "refresh_data",
+        "unlock_charger",
+        "open_trunk",
+        "close_trunk",
+        "find_vehicle",
+        "open_sunshade",
+        "close_sunshade",
+        "open_windows",
+        "close_windows",
+        "quick_cool",
+        "quick_heat",
+        "windshield_defrost",
+    }
+)
+VEHICLE_SWITCHES = frozenset(
+    {
+        "charging_schedule",
+        "battery_preheat",
+        "climate_control",
+        "steering_wheel_heat",
+        "rearview_mirror_heat",
+    }
+)
+VEHICLE_LEVELS = frozenset(
+    {
+        "driver_seat_heating",
+        "passenger_seat_heating",
+        "driver_seat_ventilation",
+        "passenger_seat_ventilation",
+    }
+)
+
+
+def vehicle_actions(domain, reg, attrs):
+    if not reg or reg.platform != "leapmotor" or not reg.device_id or not reg.config_entry_id:
+        return []
+    key = reg.translation_key
+    category = attrs.get("device_class")
+    if domain == "button" and category is None and key in VEHICLE_BUTTONS:
+        return ["vehicle_" + key]
+    if domain == "switch" and category in (None, "switch") and key in VEHICLE_SWITCHES:
+        return ["vehicle_on", "vehicle_off"]
+    if domain == "lock" and key == "vehicle_lock" and not attrs.get("code_format"):
+        return ["vehicle_lock", "vehicle_unlock"]
+    if domain == "number" and (key in VEHICLE_LEVELS or key == "charge_limit_setting"):
+        limit = key == "charge_limit_setting"
+        low, high = (1, 100) if limit else (0, 3)
+        if (
+            all(number(attrs.get(k)) for k in ("min", "max", "step"))
+            and low <= attrs["min"] < attrs["max"] <= high
+            and float(attrs["min"]).is_integer()
+            and float(attrs["max"]).is_integer()
+            and attrs["step"] == 1
+        ):
+            return ["vehicle_limit" if limit else "vehicle_level"]
+    return []
+
+
+def is_sound_button(reg):
+    """Use HA registry metadata, never a translated label or a caller-provided service."""
+    return bool(
+        reg
+        and reg.platform == "icloud"
+        and reg.translation_key == "play_sound"
+        and isinstance(reg.unique_id, str)
+        and reg.unique_id.endswith("_play_sound")
+    )
+
+
+def requires_confirmation(action):
+    return action.startswith(("vehicle_", "access_"))
+
+
+def allowed(domain, attrs, grouped=False, *, reg=None):
     """Project the actual supported features. A read grant never implies these rights."""
     devclass = attrs.get("device_class")
     if (
         grouped
         or (devclass is not None and not isinstance(devclass, str))
-        or devclass in ACCESS
         or "entity_id" in attrs
         or bool(attrs.get("group_members"))
     ):
@@ -155,6 +231,27 @@ def allowed(domain, attrs, grouped=False):
     flags = (
         flags if isinstance(flags, int) and not isinstance(flags, bool) and 0 <= flags <= 2**31 - 1 else 0
     )
+    if reg and reg.platform == "leapmotor":
+        return vehicle_actions(domain, reg, attrs)
+    if domain == "button" and is_sound_button(reg) and devclass is None:
+        return ["play_sound"]
+    # Keep ordinary HA controls bound to their actual entity and service. We
+    # cannot collect lock PINs or turn an arbitrary script into a device action.
+    if reg and reg.device_id and reg.config_entry_id:
+        if domain == "lock" and not attrs.get("code_format"):
+            return ["access_lock", "access_unlock"] + (["access_unlatch"] if flags & 1 else [])
+        if domain == "cover" and devclass in {"garage", "gate", "door", "window"}:
+            return [
+                "access_" + verb
+                for verb, bit in (("open", 1), ("close", 2), ("position", 4), ("stop", 8))
+                if flags & bit
+            ]
+        if domain == "button" and reg.platform != "icloud" and devclass is None and not reg.entity_category:
+            return ["access_press"]
+    if domain == "input_button" and reg and reg.platform == "input_button":
+        return ["access_press"]
+    if devclass in ACCESS:
+        return []
     if domain in ("light", "switch", "input_boolean"):
         actions = ["on", "off"]
         if domain == "light":
@@ -199,9 +296,36 @@ def effective_actions(domain, state, actions):
     return actions
 
 
-def service(domain, action, attrs, value=None):
+def service(domain, action, attrs, value=None, *, reg=None):
     """Return a known service and a fresh, minimal argument map."""
-    require(action in allowed(domain, attrs))
+    require(action in allowed(domain, attrs, reg=reg))
+    if action.startswith("access_"):
+        if action == "access_position":
+            require(type(value) is int and 0 <= value <= 100)
+            return "set_cover_position", {"position": value}
+        require(value is None)
+        return {
+            "access_lock": "lock",
+            "access_unlock": "unlock",
+            "access_unlatch": "open",
+            "access_press": "press",
+            "access_open": "open_cover",
+            "access_close": "close_cover",
+            "access_stop": "stop_cover",
+        }[action], {}
+    if action.startswith("vehicle_"):
+        if domain == "number":
+            require(type(value) is int and attrs["min"] <= value <= attrs["max"])
+            return "set_value", {"value": value}
+        require(value is None)
+        if domain == "button":
+            return "press", {}
+        return {
+            "vehicle_on": "turn_on",
+            "vehicle_off": "turn_off",
+            "vehicle_lock": "lock",
+            "vehicle_unlock": "unlock",
+        }[action], {}
     if action in {"brightness", "speed", "position", "volume"}:
         require(type(value) is int and 0 <= value <= 100)
         if action in {"brightness", "speed"}:
@@ -231,6 +355,8 @@ def service(domain, action, attrs, value=None):
         require(abs(steps - round(steps)) < 1e-6)
         return "set_temperature", {"temperature": value}
     require(value is None)
+    if domain == "button" and action == "play_sound":
+        return "press", {}
     if domain == "cover":
         return {"open": "open_cover", "close": "close_cover", "stop": "stop_cover"}[action], {}
     if domain == "media_player":
@@ -250,6 +376,26 @@ def confirmed(action, value, state, attrs):
     """Only assert a postcondition actually observed in Home Assistant."""
     if state in {"", "unknown", "unavailable"} or attrs.get("assumed_state", False) is not False:
         return False
+    if action in ("vehicle_limit", "vehicle_level"):
+        try:
+            return float(state) == value
+        except (ValueError, TypeError):
+            return False
+    if requires_confirmation(action):
+        # A press timestamp only confirms a request, never physical movement.
+        if action == "access_position":
+            return attrs.get("current_position") == value
+        return state == {
+            "access_lock": "locked",
+            "access_unlock": "unlocked",
+            "access_unlatch": "open",
+            "access_open": "open",
+            "access_close": "closed",
+            "vehicle_on": "on",
+            "vehicle_off": "off",
+            "vehicle_lock": "locked",
+            "vehicle_unlock": "unlocked",
+        }.get(action)
     if action in {"brightness", "speed", "color"} and state != "on":
         return False
     if action == "pause":

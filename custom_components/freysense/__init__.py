@@ -20,7 +20,7 @@ from .catalog import Catalog, valid_user
 from .manager import Manager
 
 DOMAIN = "freysense"
-PANEL = "/freysense-resources/panel-2.js"
+PANEL = "/freysense-resources/panel-3.js"
 STORE = "freysense.devices"
 SUPPORTS_MARKETPLACE = (MAJOR_VERSION, MINOR_VERSION) >= (2026, 11)
 
@@ -128,6 +128,7 @@ def qr(text):
         vol.Optional("title"): vol.All(str, vol.Length(max=60)),
         vol.Optional("compare"): vol.All(str, vol.Length(min=6, max=6)),
         vol.Optional("offset"): vol.Coerce(int),
+        vol.Optional("read_only"): bool,
         vol.Optional("baseline"): vol.All(str, vol.Length(max=44)),
         vol.Optional("choices"): [
             {
@@ -193,7 +194,9 @@ async def handle(manager, hass, actor, msg):
         return {"items": options, "more": more, "cursor": cursor, "baseline": baseline}
     if operation == "invite":
         user = await hass.auth.async_get_user(msg["user"])
-        result = await manager.invite(actor.id, user, msg["choices"], msg["title"])
+        result = await manager.invite(
+            actor.id, user, msg["choices"], msg["title"], msg.get("read_only", False)
+        )
         result["qr"] = await hass.async_add_executor_job(qr, result["code"])
         return result
     if operation == "poll":
@@ -203,7 +206,7 @@ async def handle(manager, hass, actor, msg):
         if operation == "approve":
             return {"ok": True, "delivered": delivered}
     elif operation == "modify":
-        await manager.modify(uid, msg["choices"])
+        await manager.modify(uid, msg["choices"], msg.get("read_only"))
     elif operation == "revoke":
         await manager.revoke(uid)
     return {"ok": True}

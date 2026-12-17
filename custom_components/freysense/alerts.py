@@ -482,6 +482,11 @@ class Alerts:
                 await self.peer.link.send(
                     {
                         "t": "settings",
+                        **(
+                            {"enrollPresence": True}
+                            if self.record.get("control") and not self.record.get("presence")
+                            else {}
+                        ),
                         "part": index // 20,
                         "rules": page,
                         "progress": mappings,
