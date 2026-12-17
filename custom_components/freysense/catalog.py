@@ -146,6 +146,7 @@ class Catalog:
                 "current_position",
                 "volume_level",
                 "humidity",
+                "current_humidity",
                 "battery_level",
             )
             if number(attrs.get(k))
@@ -168,6 +169,7 @@ class Catalog:
             "category": category,
             "unit": label(
                 attrs.get("unit_of_measurement")
+                or (attrs.get("temperature_unit") if domain == "weather" else "")
                 or (self.hass.config.units.temperature_unit if domain == "climate" else ""),
                 24,
             ),
@@ -280,8 +282,11 @@ class Catalog:
             return None
         grant = record["grants"].get(key)
         item = self.project(user, grant["entity"], grant) if grant else None
-        # A heartbeat for an unchanged reading is useful for live progress
-        # and local staleness rules. Do not send all heartbeat timestamps.
+        if item:
+            # Never the control revision. Binds unavailable-value history to one read grant.
+            item["accessTag"] = grant.get("read_epoch", grant["epoch"])
+        # Ordinary events already contain the current report time. A silent
+        # re-report is compacted separately in the publishing loop.
         if item and (
             include_report
             or any(
@@ -291,6 +296,7 @@ class Catalog:
         ):
             state = self.hass.states.get(grant["entity"])
             item["reported"] = int(state.last_reported.timestamp() * 1000)
+            item["changed"] = int(state.last_changed.timestamp() * 1000)
         return item
 
     async def act(self, record, cmd):

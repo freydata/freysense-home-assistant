@@ -76,6 +76,7 @@ class Manager:
             # entity by its display name or old entity_id. Reset history at rename.
             grant["entity"] = new
             grant["epoch"] = new_id()
+            grant["read_epoch"] = new_id()
             grant["since"] = int(time.time()) + 1
             peer.index()
             peer.changed(None)
@@ -345,6 +346,7 @@ class Manager:
         old = peer.record["grants"]
         for key in grants.keys() & old.keys():
             grants[key]["since"] = old[key]["since"]
+            grants[key]["read_epoch"] = old[key].get("read_epoch", old[key]["epoch"])
         # Apply revocation synchronously before any further await. Drop removed rules as well.
         w.require(
             self.devices.get(uid) is peer
@@ -483,11 +485,16 @@ class Peer:
                 finally:
                     event_task.cancel()
                     await asyncio.gather(event_task, return_exceptions=True)
-                if time.monotonic() - start > 20:
+                # A normal foreground visit, CarPlay handoff or widget refresh
+                # often lasts less than twenty seconds. Count only unsuccessful
+                # links towards the exponential delay. Keep jitter in both cases.
+                healthy = self.link.verified_receipt or time.monotonic() - start > 20
+                if healthy:
                     attempts = 0
                 pause = min(45, 0.6 * 2 ** min(7, attempts))
                 await asyncio.sleep(random.uniform(pause / 2, pause))
-                attempts += 1
+                if not healthy:
+                    attempts = min(attempts + 1, 7)
         finally:
             alert_task.cancel()
             await asyncio.gather(alert_task, return_exceptions=True)
@@ -498,10 +505,55 @@ class Peer:
         self.last = int(time.time())
         self.changed(None)
 
+    @staticmethod
+    def report_only(before, current):
+        """A newer timestamp for the exact same authorized reading."""
+        return bool(
+            before
+            and current
+            and current.get("reported", -1) > before.get("reported", -1)
+            and before | {"reported": current["reported"]} == current
+        )
+
+    async def publish_reports(self, user, reports):
+        """Compact confirmations never partially commit an inventory or change a value."""
+        while reports and self.enabled and not self.full and self.access_ready.is_set():
+            page = {}
+            while reports and len(page) < 80:
+                key, stamp = reports.popitem()
+                if key not in self.keys and key in self.visible:
+                    page[key] = stamp
+            if not page:
+                continue
+            self.serial += 1
+            await self.link.send(
+                {
+                    "t": "delta",
+                    "version": self.serial,
+                    "part": 0,
+                    "final": True,
+                    "items": [],
+                    "removed": [],
+                    "name": "",
+                    "reports": page,
+                },
+                permitted=lambda rows=page: (
+                    self.enabled
+                    and not self.full
+                    and self.access_ready.is_set()
+                    and valid_user(user)
+                    and all(self.catalog.readable(user, self.record, key) for key in rows)
+                ),
+            )
+            for key, stamp in page.items():
+                self.visible[key] = self.visible[key] | {"reported": stamp}
+            await asyncio.sleep(0)
+
     async def publish(self):
         await self.link.ready.wait()
         try:
             check_at = time.monotonic() + 15
+            reports_at = time.monotonic() + 60
             while self.enabled:
                 try:
                     async with asyncio.timeout(max(0.01, check_at - time.monotonic())):
@@ -518,8 +570,19 @@ class Peer:
                     await self.link.send({"t": "revoked"}, wait=True)
                     await self.link.close()
                     return
+                reports = {}
                 if time.monotonic() >= check_at:
-                    check_at = time.monotonic() + 15
+                    now = time.monotonic()
+                    check_at = now + 15
+                    send_all_reports = now >= reports_at
+                    if send_all_reports:
+                        reports_at = now + 60
+                    live_keys = {
+                        p[role]
+                        for p in self.record["progress"].values()
+                        for role in ("target", "level", "power", "remaining")
+                        if p.get(role)
+                    }
                     # Re-evaluate silent items locally. Never retransmit a large
                     # house on a timer. The client receives only actual changes.
                     for idx, key in enumerate(tuple(self.record["grants"])):
@@ -527,13 +590,28 @@ class Peer:
                             break
                         if idx and idx % 80 == 0:
                             await asyncio.sleep(0)
-                        current = self.catalog.current(user, self.record, key)
-                        if self.visible.get(key) != current:
+                        current = self.catalog.current(user, self.record, key, include_report=True)
+                        before = self.visible.get(key)
+                        if before == current or key in self.keys:
+                            continue
+                        if self.report_only(before, current):
+                            if send_all_reports or key in live_keys:
+                                reports[key] = current["reported"]
+                        else:
                             self.keys.add(key)
-                if not self.access_ready.is_set() or (not self.full and not self.keys):
+                if not self.access_ready.is_set():
+                    continue
+                if not self.full and not self.keys:
+                    if reports:
+                        await self.publish_reports(user, reports)
                     continue
                 full, self.full = self.full, False
                 selected = list(self.record["grants"]) if full else list(self.keys)
+                if full:
+                    reports.clear()
+                else:
+                    for key in self.keys:
+                        reports.pop(key, None)
                 self.keys.clear()
                 self.serial += 1
                 token = self.serial
@@ -580,7 +658,7 @@ class Peer:
                 for key in selected:
                     if not self.enabled or self.full:
                         break
-                    item = self.catalog.current(user, self.record, key)
+                    item = self.catalog.current(user, self.record, key, include_report=True)
                     if not full and (item is not None) != (key in self.visible):
                         membership_changed = True
                     if item:
@@ -588,7 +666,7 @@ class Peer:
                         if length + size > 41000:
                             await emit(False)
                             user = await self.catalog.get_user(self.record)
-                            item = self.catalog.current(user, self.record, key)
+                            item = self.catalog.current(user, self.record, key, include_report=True)
                         if item:
                             section.append(item)
                             length += size + 1
@@ -607,6 +685,8 @@ class Peer:
                     # An integration that starts late may also restore a rule
                     # or progress source after the initial snapshot.
                     await self.alerts.settings(user)
+                if reports:
+                    await self.publish_reports(user, reports)
         except Exception:  # noqa: BLE001 - fail closed and never log private entity data
             if self.enabled:
                 self.error = "sync"
@@ -648,6 +728,11 @@ class Peer:
             return
         user = await self.catalog.get_user(self.record)
         w.require(valid_user(user) and self.enabled)
+        if kind == "presentation":
+            w.require(set(data) == {"t", "kind"} and data["kind"] in ("interactive", "background"))
+            self.link.background_only = data["kind"] == "background"
+            self.link.presentation_known.set()
+            return
         if kind == "sync":
             w.require(time.monotonic() - self.last_query >= 0.7)
             self.last_query = time.monotonic()

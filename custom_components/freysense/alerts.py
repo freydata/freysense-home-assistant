@@ -241,9 +241,42 @@ def valid_association(p, items, previous):
                 w.require(not p[metric] or p[metric] != other[metric])
 
 
-def project_progress(config, items, now=None):
+def last_metric(sample, field):
+    if not sample:
+        return None
+    if field in sample:
+        return {"value": sample[field], "at": sample.get("observed", {}).get(field, sample["updated"])}
+    return sample.get("retained", {}).get(field)
+
+
+def retain_metrics(sample, previous):
+    """Keep only labeled presentation data for this run, never a control or goal input."""
+    if not previous or not previous.get("running") or not sample["running"]:
+        return sample
+    retained = {}
+    for field in UNITS:
+        if field in sample:
+            continue
+        if field in {"power", "remaining"} and "paused" in {sample["phase"], previous["phase"]}:
+            continue
+        if saved := last_metric(previous, field):
+            retained[field] = saved
+    if retained:
+        sample["retained"] = retained
+    return sample
+
+
+def source_binding(config):
+    """Match the exact roles in this encrypted mapping, even after an edit with the same ID."""
+    fields = ("id", "kind", "target", "level", "power", "remaining", "goal", "active")
+    return w.enc(w.digest("\0".join(["fs-v1-source", *(config[k] for k in fields)]).encode()))
+
+
+def project_progress(config, items, now=None, *, previous=None):
     """Use status as the freshness anchor. An unchanged target limit can be older."""
     trigger = items.get("target")
+    if previous and previous.get("binding") != source_binding(config):
+        previous = None
     if not trigger or trigger.get("sensitive") or trigger["category"] in {"plug", "connectivity"}:
         return None
     state = trigger["state"].lower().strip()
@@ -271,6 +304,7 @@ def project_progress(config, items, now=None):
     result = {
         "t": "progress",
         "target": config["target"],
+        "binding": source_binding(config),
         "name": config["name"] or trigger["name"],
         "kind": config["kind"],
         "running": phase in {"running", "paused"},
@@ -278,16 +312,28 @@ def project_progress(config, items, now=None):
         "updated": anchor,
         "anchor": anchor,
     }
+    # last_changed marks the beginning of the current HA state. A later
+    # report of the same state must not invalidate an independent meter.
+    start = min(anchor, trigger.get("changed", anchor))
     for k in ROLES[1:]:
         item = items.get(k)
-        if not item or item.get("sensitive") or item["state"].lower() in INVALID:
+        if not item or item.get("sensitive"):
             continue
         if k in {"power", "remaining"} and phase != "running":
             continue
         stamp = item.get("reported", item["updated"])
-        if stamp > current + 30000 or (
-            k != "goal" and (abs(anchor - stamp) > 300000 or current - stamp > 300000)
+        last = last_metric(previous, k)
+        if (
+            stamp < 0
+            or stamp > current + 30000
+            or (k != "goal" and stamp < start - 300000 and (not last or stamp < last["at"]))
         ):
+            continue
+        result["updated"] = max(result["updated"], stamp)
+        # An explicit loss of one input must win over its older valid report,
+        # even when another faster input has the newest overall timestamp.
+        result.setdefault("observed", {})[k] = stamp
+        if item["state"].lower().strip() in INVALID:
             continue
         value = num(item["state"])
         unit = item["unit"].lower().strip()
@@ -300,14 +346,15 @@ def project_progress(config, items, now=None):
         elif k == "remaining":
             value *= {"h": 60, "min": 1, "s": 1 / 60}[unit]
         result[k] = round(value, 3)
-        result["updated"] = max(result["updated"], stamp)
     if (
         config["kind"] == "charge"
         and phase in {"stopped", "finished"}
         and result.get("level", -1) >= result.get("goal", 101)
+        and abs(result["observed"]["level"] - anchor) < 300000
+        and current - result["observed"]["level"] < 300000
     ):
         result["phase"] = "goal"
-    return result
+    return retain_metrics(result, previous)
 
 
 class Alerts:
@@ -332,6 +379,11 @@ class Alerts:
             except ValueError, TypeError:
                 self.run_ids.pop(key, None)
         self.last_live = {}
+        # Latest local observation is independent of the last transmission.
+        # RAM only, bounded by the 24 authorized processes of this device.
+        self.published_live = {}
+        self.unsent_start = {}
+        self.unsent_end = {}
         self.pending_destinations = set()
         self.pending_edits = set()
         self.trim()
@@ -342,6 +394,9 @@ class Alerts:
         previous = self.active.pop(key, None)
         uid = self.run_ids.pop(key, None)
         self.last_live.pop(key, None)
+        self.published_live.pop(key, None)
+        self.unsent_start.pop(key, None)
+        self.unsent_end.pop(key, None)
         if previous or uid:
             self.record["destinations"].pop("update:" + (uid or previous[0]), None)
 
@@ -420,11 +475,29 @@ class Alerts:
                         "rules": page,
                         "progress": mappings,
                         "runs": {
-                            p["id"]: self.active[p["id"]][0] for p in progress if p["id"] in self.active
+                            p["id"]: self.active[p["id"]][0]
+                            for p in progress
+                            if p["id"] in self.active and p["id"] not in self.unsent_end
                         },
                         "final": index + 20 >= max(len(rules), len(progress)),
                     },
                     permitted=allowed,
+                )
+
+            # A fresh phone snapshot may contain "unavailable". Synchronize
+            # any retained, explicitly dated metrics only for the same run.
+            for p in progress:
+                key = p["id"]
+                if key not in self.active or key in self.unsent_end:
+                    continue
+                uid, point = self.active[key]
+                if not point.get("retained") and point.get("phase") != "missing":
+                    continue
+                await self.peer.link.send(
+                    {**point, "id": uid, "config": key, "time": int(time.time())},
+                    permitted=lambda ident=key, run=uid: (
+                        allowed([]) and self.run_ids.get(ident) == run and ident not in self.unsent_end
+                    ),
                 )
 
     async def commit(self, field, key, value, *, reset_run=False):
@@ -669,29 +742,67 @@ class Alerts:
                 self.forget(key)
                 await self.peer.owner.save()
             return
-        sample = project_progress(p, items, now=now)
-        if not sample:
-            if not prev or not prev[1] or prev[1].get("phase") == "missing":
+        if key in self.unsent_end:
+            # Never mistake a new cycle for a continuation of an already
+            # stopped run, even if the relay disappeared at exactly that time.
+            latest = project_progress(p, items, now=now)
+            if now >= self.unsent_end[key]:
+                self.forget(key)
+                await self.peer.owner.save()
+                if latest and latest["running"] and self.peer.enabled:
+                    # Re-read all grants and sensors after the asynchronous write.
+                    await self.update_live(user, p, now)
                 return
-            sample = {k: v for k, v in prev[1].items() if k not in UNITS}
+        waiting_end = key in self.unsent_end
+        if waiting_end:
+            sample = prev[1]
+        else:
+            sample = project_progress(p, items, now=now, previous=prev[1] if prev else None)
+        if not sample:
+            if not prev or not prev[1]:
+                return
+            sample = {
+                k: v for k, v in prev[1].items() if k not in UNITS and k not in {"observed", "retained"}
+            }
             sample["phase"] = "missing"
+            retain_metrics(sample, prev[1])
         if not prev and (not sample["running"] or sample["phase"] != "running"):
             return
         fresh = not prev
-        same = prev and prev[1] == sample
-        if same:
-            return
+        # A newly joined phone can be doing a widget fetch or token handoff.
+        # Wait only for this socket's encrypted hint on a possible auto-start.
+        link = self.peer.link
+        presentation = getattr(link, "presentation_known", None)
         if (
-            not fresh
-            and sample["running"]
-            and prev[1].get("phase") == sample["phase"]
-            and now - self.last_live.get(key, 0) < 15
+            fresh
+            and p["auto"]
+            and "start" in self.record["destinations"]
+            and presentation
+            and not presentation.is_set()
+            and link.ready.is_set()
         ):
-            return
+            try:
+                async with asyncio.timeout(0.6):
+                    await presentation.wait()
+            except TimeoutError:
+                pass  # Older interactive clients did not send a hint.
+            if (
+                not self.peer.enabled
+                or not self.peer.access_ready.is_set()
+                or ("progress", key) in self.pending_edits
+                or self.record["progress"].get(key) is not p
+                or key in self.active
+            ):
+                return
+            items = {k: self.value(user, p[k]) for k in ROLES if p[k]}
+            if not all(items.values()) or any(item["sensitive"] for item in items.values()):
+                return
+            sample = project_progress(p, items, now=now)
+            if not sample or not sample["running"] or sample["phase"] != "running":
+                return
         uid = new_id() if fresh else prev[0]
         if sample["running"]:
             self.active[key] = (uid, sample)
-            self.last_live[key] = now
             if fresh:
                 self.run_ids[key] = uid
                 try:
@@ -699,9 +810,18 @@ class Alerts:
                 except Exception:
                     self.forget(key)
                     raise
-        else:
-            self.active.pop(key, None)
-            self.last_live.pop(key, None)
+                if self.run_ids.get(key) != uid or self.record["progress"].get(key) is not p:
+                    return
+        published = self.published_live.get(key)
+        if published == sample and key not in self.unsent_start:
+            return
+        if (
+            published
+            and sample["running"]
+            and published.get("phase") == sample["phase"]
+            and 0 <= now - self.last_live.get(key, 0) < 15
+        ):
+            return
         event = {**sample, "id": uid, "config": key, "time": int(now)}
 
         def allowed():
@@ -721,24 +841,57 @@ class Alerts:
                         return False
             return True
 
+        if not allowed():
+            return
+        link = self.peer.link
+        connected = link and link.ready.is_set()
+        tunnel = link and getattr(link, "connected", None)
+        offline = not link or (tunnel is not None and not tunnel.is_set())
+        live_slot = "update:" + uid
+        if offline:
+            # No bytes could have left HA. Defer only unsent state and only
+            # for the same authorized run. A start already handed off to APNs
+            # is never repeated, even if its acknowledgement was lost.
+            if fresh and p["auto"] and "start" in self.record["destinations"]:
+                self.unsent_start[key] = min(now + 120, sample["anchor"] / 1000 + 300)
+            if not sample["running"]:
+                self.unsent_start.pop(key, None)
+                if live_slot in self.record["destinations"]:
+                    self.unsent_end.setdefault(key, now + 90)
+                    self.active[key] = (uid, sample)
+                else:
+                    self.forget(key)
+                    await self.peer.owner.save()
+            return
+
+        deferred = self.unsent_start.pop(key, 0) > now
+        start = (fresh or deferred) and p["auto"] and sample["phase"] == "running"
         try:
+            remote = not connected or getattr(link, "background_only", False)
+            # Present via the normal encrypted ActivityKit path when the
+            # phone cannot start an activity locally. Push before sending
+            # the optional copy to a short-lived background snapshot.
+            if start and remote and now - sample["anchor"] / 1000 < 300:
+                await self.push("start", event, "start", permitted=allowed)
+            if connected and self.peer.link is link and link.ready.is_set() and allowed():
+                await link.send(event, permitted=allowed)
             if not allowed():
                 return
-            connected = self.peer.link and self.peer.link.ready.is_set()
-            if connected:
-                await self.peer.link.send(event, permitted=allowed)
-            if not allowed():
-                return
-            if fresh:
-                if p["auto"] and not connected and now - sample["anchor"] / 1000 < 300:
-                    await self.push("start", event, "start", permitted=allowed)
-            elif not connected or not sample["running"]:
-                slot = "update:" + uid
-                await self.push(slot, event, "update" if sample["running"] else "end", permitted=allowed)
+            if not start and not fresh and (remote or not sample["running"]):
+                await self.push(
+                    live_slot, event, "update" if sample["running"] else "end", permitted=allowed
+                )
+            if sample["running"] and allowed():
+                self.published_live[key] = sample
+                self.last_live[key] = now
         finally:
             if not sample["running"] and self.run_ids.get(key) == uid:
                 self.forget(key)
                 await self.peer.owner.save()
+        # If a new cycle began in the meantime, close the previous activity
+        # first. The new start must get a different ID and update channel.
+        if waiting_end and self.peer.enabled and key not in self.active:
+            await self.update_live(user, p, now)
 
     async def run(self):
         while self.peer.enabled:

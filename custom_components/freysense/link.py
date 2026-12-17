@@ -31,6 +31,11 @@ class Link:
         self.lock = asyncio.Lock()
         self.connected = asyncio.Event()
         self.ready = asyncio.Event()
+        self.verified_receipt = False
+        # Session-only hint from the paired phone. A background snapshot
+        # can't present a local Live Activity. No user policy is changed.
+        self.presentation_known = asyncio.Event()
+        self.background_only = False
         self.aux_seq = 0
         self.credit = 1024 * 1024
         self.replenished = time.monotonic()
@@ -128,6 +133,9 @@ class Link:
                     elif data[:4] == b"FS1A":
                         token = self.channel.check_ack(data)
                         w.require(token in self.window)
+                        # Only a valid receipt for one of this channel's actual
+                        # frames proves that a short phone visit was successful.
+                        self.verified_receipt = True
                         future = self.window.pop(token)
                         if not future.done():
                             future.set_result(True)

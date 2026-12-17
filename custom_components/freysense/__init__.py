@@ -50,9 +50,7 @@ async def async_setup_entry(hass, entry):
         eid = event.data.get("entity_id")
         if event.data.get("new_state") is None:
             manager.catalog.invalidate(eid)
-            manager.changed(None)
-        else:
-            manager.changed(eid)
+        manager.changed(eid)
 
     @callback
     def reload_access(event):
