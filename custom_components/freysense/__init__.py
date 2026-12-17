@@ -20,7 +20,7 @@ from .catalog import Catalog, valid_user
 from .manager import Manager
 
 DOMAIN = "freysense"
-PANEL = "/freysense-resources/panel-1.js"
+PANEL = "/freysense-resources/panel-2.js"
 STORE = "freysense.devices"
 SUPPORTS_MARKETPLACE = (MAJOR_VERSION, MINOR_VERSION) >= (2026, 11)
 
@@ -183,7 +183,11 @@ async def handle(manager, hass, actor, msg):
         for item in options:
             if peer:
                 grant = peer.record["grants"].get(item["id"])
-                if grant and grant["entity"] == item["entity"]:
+                if (
+                    grant
+                    and grant["entity"] == item["entity"]
+                    and (not item["sensitive"] or grant.get("sensitive"))
+                ):
                     item["selected"] = True
                     item["allowed"] = [a for a in grant["actions"] if a in item["actions"]]
         return {"items": options, "more": more, "cursor": cursor, "baseline": baseline}

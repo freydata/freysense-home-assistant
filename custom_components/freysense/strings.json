@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "Set up FreySense",
-        "description": "Name your home. Next, open FreySense in the sidebar to choose what your iPhone or iPad can see and control.",
+        "description": "Keep or edit the suggested name. Then open FreySense in the sidebar to choose what your iPhone or iPad can see and control.",
         "data": {
           "name": "Home name"
         }

@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "FreySense einrichten",
-        "description": "Gib deinem Zuhause einen Namen. Öffne anschließend FreySense in der Seitenleiste und wähle aus, was dein iPhone oder iPad sehen und steuern darf.",
+        "description": "Übernimm den vorgeschlagenen Namen oder ändere ihn. Öffne anschließend FreySense in der Seitenleiste und wähle aus, was dein iPhone oder iPad sehen und steuern darf.",
         "data": {
           "name": "Name des Zuhauses"
         }

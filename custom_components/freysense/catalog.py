@@ -230,6 +230,7 @@ class Catalog:
                             "room",
                             "floor",
                             "device",
+                            "deviceKey",
                             "labels",
                             "kind",
                             "category",

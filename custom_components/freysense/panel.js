@@ -19,7 +19,38 @@ button,select,input{font:inherit;background:var(--secondary-background-color);co
 button.primary{background:#006959;color:white;border:1px solid #058776}button:disabled{opacity:.52;cursor:default}
 button.danger,#feedback{color:var(--error-color);color:color-mix(in srgb,var(--error-color) 76%,var(--primary-text-color))}:focus-visible{outline:3px solid #1fc6aa;outline-offset:3px}
 input[type=checkbox]{width:20px;height:20px;accent-color:#006959;flex-shrink:0}label{cursor:pointer;display:flex;gap:6px;align-items:center;overflow-wrap:anywhere}
-.stack{display:grid;gap:8px}.item{border-top:1px solid var(--divider-color);padding:10px 0}.permissions{padding-left:22px;gap:14px}.permissions label{font-size:14px}
+.item{border-top:1px solid var(--divider-color);padding:10px 0;scroll-margin-block:16px 140px}
+.line,.tools,.commit,.intro{display:flex;align-items:center;gap:14px}
+.intro{justify-content:space-between;margin-bottom:12px}.intro h2{margin:0}
+.tools{flex-wrap:wrap;margin:12px 0;gap:8px}
+.tools select{min-width:0;flex:1 1 124px;font-size:16px}
+.account{margin-bottom:10px}.account summary{width:fit-content;font-weight:600;cursor:pointer}
+.option-button{background:none;border:none;color:var(--primary-text-color);font-size:14px;padding:4px 0;min-height:44px;text-decoration:underline;text-underline-offset:4px}
+.account .fields{margin:12px 0 10px}.bulk button{font-size:14px;padding:9px}
+.line{justify-content:space-between;min-height:48px}
+.identity{display:block;flex:1;min-width:0;overflow-wrap:anywhere}
+.identity strong{font-size:16px;font-weight:600}.identity small,.mode small{font-weight:400}
+.identity label{display:block;min-height:24px;padding-top:2px}.identity button{padding:0 2px 0 0;background:none;color:inherit;border:none;font-size:14px;min-height:32px;text-align:left;font-weight:400}
+.identity .mode{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.mode select{font-size:14px;padding:0 3px 0 0;min-height:34px;background:transparent;border:none;color:inherit;font-weight:500;cursor:pointer;text-overflow:ellipsis}
+.toggle{display:flex;align-items:center;justify-content:center;min-height:48px;min-width:48px;flex-shrink:0}
+.toggle input{appearance:none;display:block;width:46px;height:28px;min-height:28px;padding:2px;margin:0;border:1px solid transparent;border-radius:20px;cursor:pointer;background:#697880}
+.toggle input::before{content:"";display:block;width:22px;height:22px;background:white;border-radius:50%;box-shadow:0 1px 3px #0002}
+.toggle input:checked{background:#007765}.toggle input:checked::before{transform:translateX(18px)}
+.search{display:flex;align-items:center;width:100%;margin:16px 0;border-radius:14px;background:var(--secondary-background-color)}
+.search span{margin-left:16px;flex-shrink:0;display:block;border:2px solid currentColor;width:14px;height:14px;border-radius:50%;opacity:.65;position:relative}
+.search span:after{content:"";position:absolute;top:11px;left:8px;transform:rotate(45deg);width:7px;height:2px;border-radius:1px;background:currentColor}
+.search input{flex:1;min-width:0;background:transparent;border:none;font-size:16px;padding-left:9px}
+.search input::placeholder{color:inherit;opacity:.72}
+.children,.permissions{padding:6px 12px;border-radius:14px;background:var(--secondary-background-color);margin:7px 0}
+.children .item:first-child{border-top:none}.children .item{padding:7px 0}
+.permissions label{font-size:14px;min-height:40px}.permissions .row{margin:0}
+.count{font-size:14px;font-weight:600;line-height:1.45;min-width:0}
+.intro+p{font-size:15px;line-height:1.4}.commit{flex-wrap:wrap}
+.commit{position:sticky;bottom:0;padding:14px 0 max(14px,env(safe-area-inset-bottom));border-top:1px solid var(--divider-color);background:var(--card-background-color);z-index:1}
+.commit .count{flex:1}.commit button{min-height:46px}.notice{margin:10px 0 16px}
+@media(max-height:500px){.commit{position:static}}
+@media(forced-colors:active){.toggle input{appearance:auto}.toggle input::before{display:none}}
 .center{text-align:center}.pair{max-width:280px;width:100%;border-radius:16px}.number{font-size:38px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:5px;margin:18px 0}
 #feedback:not(:empty){margin:14px 0}.note{border-left:3px solid #17bf9a;padding-left:12px;margin:16px 0}summary{cursor:pointer;padding:12px 0}
 @media(max-width:605px){main{padding:12px 12px 52px}header{padding:18px 16px;gap:10px}header:after{width:28px;height:28px}section{padding:16px}button.primary{width:100%}.permissions{padding-left:10px}.device>.fill{flex-basis:100%}.fields{grid-template-columns:minmax(0,1fr)}.row input.fill{min-width:100%}.row select{width:100%}.device .row button{flex:1}.device .row{width:100%}.number{font-size:32px}}
@@ -35,6 +66,7 @@ function check(name,selected,change){
   const c=el("input"); c.type="checkbox"; c.checked=selected; c.onchange=()=>change(c.checked);
   const x=el("label"); x.append(c,document.createTextNode(name));return x;
 }
+
 function select(items, label) {
   const x=el("select");x.setAttribute("aria-label",label);
   for(const [id,name] of items) {const opt=el("option",name);opt.value=id;x.append(opt)}
@@ -56,7 +88,13 @@ class FreyPanel extends HTMLElement {
     catch(error){if(this.feedback)this.feedback.textContent=error?.code==='storage_unavailable'?this.t("Speichern fehlgeschlagen. Prüfe den Speicher von Home Assistant und wiederhole die Änderung vor einem Neustart.","Save failed. Check Home Assistant storage and retry the change before restarting."):this.t("Das hat nicht geklappt. Prüfe Verbindung, Freigaben und Gültigkeit. Versuche es erneut.","Couldn’t complete that step. Check connection, permissions and expiry, then retry.")}
   }
   button(title,fn,cls=""){
-    const b=el("button",title,cls);b.onclick=async()=>{b.disabled=true;await this.go(fn);if(b.isConnected)b.disabled=false};return b;
+    const b=el("button",title,cls);
+    b.onclick=async()=>{
+      if(b.getAttribute("aria-busy")==="true")return;
+      b.setAttribute("aria-busy","true");
+      try{await this.go(fn)}finally{b.removeAttribute("aria-busy")}
+    };
+    return b;
   }
   screen(title){
     this.stop();
@@ -75,46 +113,87 @@ class FreyPanel extends HTMLElement {
     this.accounts=data.users;
     if(data.restore_notice)box.append(el("p",this.t("Nach der Wiederherstellung ist eine neue Kopplung nötig. Entkopple FreySense auf dem Mobilgerät und erstelle dann hier einen neuen Zugang.","After a restore, pair again. Unpair FreySense on the device, then create a new connection here."),"note"));
     if(data.backing_up)box.append(el("p",this.t("Sicherung läuft. Einrichten und Ändern ist danach wieder möglich. Entziehen bleibt möglich.","A backup is running. Set up and edit devices after it finishes. You can still revoke devices."),"note"));
-    if(!data.devices.length)box.append(el("p",this.t("Wähle die Daten für dein erstes iPhone oder iPad. Du kannst den Zugriff hier jederzeit ändern.","Choose what your first iPhone or iPad can see. You can change access here at any time.")));
+    this.hasDevices=data.devices.length>0;
+    const t=this.t.bind(this);
+    const start=()=>{
+      const titles=new Set(data.devices.map(d=>d.title));
+      let n=1;
+      while(titles.has("iPhone / iPad "+n))n++;
+      const user=this.accounts.find(u=>u.id===this._hass.user.id);
+      return this.choose({user:user?.id,title:"iPhone / iPad "+n});
+    };
     for(const d of data.devices){
-      const who=this.accounts.find(u=>u.id===d.user)?.name||this.t("Gesperrt","Blocked");
-      const desc=el("div","","fill");desc.append(el("h3",d.title),el("small",who+" · "+d.count+" · "+(d.online?this.t("Verbunden","Online"):d.connected?this.t("Bereit","Ready"):this.t("Getrennt","Offline"))));
-      if(d.last)desc.append(el("small",this.t("Zuletzt verbunden ","Last connected ")+new Date(d.last*1000).toLocaleString()));
-      const details=row(desc,row(this.button(this.t("Freigaben","Permissions"),()=>this.choose(d)),
-        this.button(this.t("Entziehen","Revoke"),async()=>{if(confirm(this.t("Zugriff für dieses Gerät sofort entziehen?","Revoke access for this device now?"))){await this.api("revoke",{device:d.id});await this.overview()}},"danger")));
-      if(data.backing_up)details.querySelector("button").disabled=true;
-      details.classList.add('device');box.append(details);
+      const who=this.accounts.find(u=>u.id===d.user)?.name||t("Gesperrt","Blocked");
+      const desc=el("div","","fill");
+      desc.append(el("h3",d.title),el("small",who+" · "+d.count+t(" sichtbar"," visible")+" · "+d.controls+t(" steuerbar"," controllable")));
+      const status=d.online?t("Verbunden","Online"):d.connected?t("Bereit","Ready"):t("Getrennt","Offline");
+      desc.append(el("small",status+(d.last?" · "+new Date(d.last*1000).toLocaleString():"")));
+      const edit=this.button(t("Freigaben","Permissions"),()=>this.choose(d));
+      edit.disabled=data.backing_up||!this.accounts.some(u=>u.id===d.user);
+      const revoke=this.button(t("Entziehen","Revoke"),async()=>{
+        if(confirm(t("Zugriff für dieses Gerät sofort entziehen?","Revoke access for this device now?"))){
+          await this.api("revoke",{device:d.id});await this.overview()
+        }
+      },"danger");
+      const details=row(desc,row(edit,revoke));details.classList.add("device");box.append(details);
     }
     if(data.backing_up)return;
-    const add=el("section");
-    add.append(el("h2",this.t("Gerät hinzufügen","Add a device")));
-    const name=el("input");name.maxLength=60;name.placeholder=this.t("Gerätename, z. B. Mein iPad","Device name, e.g. My iPad");name.className="fill";
-    name.setAttribute("aria-label",name.placeholder);
-    const list=select(this.accounts.map(u=>[u.id,u.name]),this.t("Benutzer","User"));
-    list.value=this._hass.user.id;
-    const fields=el("div","","fields"),nameLabel=el("label",this.t("Gerätename","Device name")),userLabel=el("label",this.t("Home-Assistant-Benutzer","Home Assistant user"));
-    nameLabel.append(name);userLabel.append(list);fields.append(nameLabel,userLabel);
-    if(!list.value){const placeholder=el("option",this.t("Benutzer wählen","Choose a user"));placeholder.value="";list.prepend(placeholder);list.value=""}
-    add.append(el("p",this.t("Binde das Gerät an ein aktives Home-Assistant-Konto. Rein lokale Konten sind ausgeschlossen.","Choose an active Home Assistant account. Local-only accounts cannot be used.")),
-      fields,this.button(this.t("Daten auswählen","Choose data"),async()=>{
-        if(!name.value.trim()){name.focus();return} if(!list.value){list.focus();return}
-        await this.choose({user:list.value,title:name.value.trim()})
-      },"primary"));
-    box.after(add);
+    if(!this.accounts.length){
+      box.append(el("p",t("Für die Verbindung brauchst du einen aktiven Benutzer, der auch außerhalb des Heimnetzes zugreifen darf.","You need an active Home Assistant user with remote access to connect.")));
+      return;
+    }
+    if(!data.devices.length&&!data.restore_notice)return start();
+    box.append(this.button(t("iPhone oder iPad verbinden","Connect iPhone or iPad"),start,"primary"));
   }
   async choose(d){
-    const t=this.t.bind(this), title=t("Freigaben für ","Permissions for ")+d.title;
-    const s=this.screen(title);s.append(el("p",t("Daten werden geladen …","Loading data…")));
-    const items=[];let more=true,offset=0,baseline;
+    const t=this.t.bind(this);
+    const s=this.screen(d.id?t("Freigaben für ","Permissions for ")+d.title:t("Geräte auswählen","Choose devices"));
     const generation=this.generation;
-    while(more){
-      const result=await this.api("choices",{user:d.user,...(d.id?{device:d.id}:{}),offset,...(baseline?{baseline}:{})});
-      if(this.generation!==generation)return;
-      items.push(...result.items);more=result.more && result.cursor>offset;offset=result.cursor;baseline=result.baseline;
+    const chosen=new Map();
+    const account=el("div","","account"),fields=el("div","","fields");
+    const name=el("input");
+    if(!d.id){
+      const owner=this.accounts.find(u=>u.id===d.user);
+      const list=select(this.accounts.map(u=>[u.id,u.name]),t("Benutzer","User"));
+      if(!owner){
+        const placeholder=el("option",t("Benutzer wählen","Choose a user"));
+        placeholder.value="";placeholder.disabled=true;list.prepend(placeholder);
+      }
+      list.value=owner?.id||"";
+      list.onchange=()=>this.go(async()=>{
+        if(chosen.size&&!confirm(t("Beim Wechsel des Benutzers wird die Auswahl zurückgesetzt. Weiter?","Changing users clears this selection. Continue?"))){
+          list.value=d.user;return
+        }
+        await this.choose({...d,user:list.value,custom:name.value});
+      });
+      name.maxLength=60;name.placeholder=d.title;name.value=d.custom||"";
+      const userLabel=el("label",t("Home-Assistant-Benutzer","Home Assistant user")),nameLabel=el("label",t("Gerätename (optional)","Device name (optional)"));
+      userLabel.append(list);nameLabel.append(name);fields.append(userLabel,nameLabel);
+      account.append(fields,el("small",t("Die Rechte dieses Benutzers gelten auch in FreySense. Der Name hilft dir später, die Verbindung zu erkennen.","This user’s permissions apply in FreySense. The device name helps you recognize this connection later.")));
+      if(!owner){
+        s.append(account,el("p",t("Dein Konto ist auf lokalen Zugriff beschränkt. Wähle einen Benutzer mit Fernzugriff.","Your account is limited to local access. Choose a user with remote access.")));
+        return;
+      }
     }
-    s.replaceChildren(el("h2",title),el("p",t("Zunächst nur lesen. Erlaube einzelne Aktionen bewusst. Auch ein Licht kann eine Automation auslösen.","Read-only by default. Allow actions individually. Even a light can trigger an automation.")));
-    const chosen=new Map(items.filter(i=>i.selected).map(i=>[i.id,new Set(i.allowed)]));
-    const query=el("input");query.type="search";query.className="fill";query.placeholder=t("Gerät, Raum oder Wert","Device, room or reading");query.setAttribute("aria-label",query.placeholder);
+    const loading=el("p",t("Geräte werden geladen …","Loading devices…"));s.append(loading);
+    const items=[];let more=true,offset=0,baseline;
+    try{
+      while(more){
+        const result=await this.api("choices",{user:d.user,...(d.id?{device:d.id}:{}),offset,...(baseline?{baseline}:{})});
+        if(this.generation!==generation)return;
+        if(result.more&&result.cursor<=offset)throw Error();
+        items.push(...result.items);more=result.more;offset=result.cursor;baseline=result.baseline;
+      }
+    }catch(error){
+      if(this.generation!==generation)return;
+      loading.replaceWith(this.button(t("Erneut versuchen","Try again"),()=>this.choose(d)));throw error
+    }
+    loading.remove();
+    for(const i of items)if(i.selected)chosen.set(i.id,new Set(i.allowed));
+    // Keep switchable devices easy to find even in a home with hundreds of sensors.
+    const collator=new Intl.Collator(this._hass.language,{numeric:true,sensitivity:"base"});
+    items.sort((a,b)=>Number(!!b.actions.length)-Number(!!a.actions.length)||collator.compare(a.name,b.name));
+    const query=el("input");query.type="search";query.placeholder=t("Geräte suchen","Search devices");query.setAttribute("aria-label",query.placeholder);
     const groups=new Map();
     const types={room:t("Raum","Room"),floor:t("Etage","Floor"),labels:t("Label","Label"),groups:t("Gruppe","Group"),device:t("Gerät","Device"),kind:t("Funktion","Function")};
     for(const i of items){
@@ -122,59 +201,199 @@ class FreyPanel extends HTMLElement {
       for(const field in types)for(const value of [i[field]].flat().filter(Boolean)){
         const key=types[field]+" · "+value;groups.set(key,key);i.filters.push(key);
       }
+      i.terms=[i.name,i.entity,...i.filters].join(" ").toLowerCase();
     }
     const filter=select([["",t("Alle Bereiche","All areas")],...Array.from(groups.entries()).sort()],t("Bereich","Area"));
-    const list=el("div"),counter=el("p","","note count"),pager=el("div");counter.setAttribute('role','status');let page=0,visible=[];
+    const count=items.filter(i=>i.actions.length).length;
+    const scope=select([["",t("Alle","All")+" ("+items.length+")"],["control",t("Steuerbar","Controllable")+" ("+count+")"],["chosen",t("Ausgewählt","Selected")]],t("Ansicht","View"));
+    const list=el("div"),counter=el("p","","count"),pager=el("div"),commit=el("div","","commit");
+    counter.setAttribute("role","status");let page=0,visible=[],busy=false;
     const save=this.button(d.id?t("Änderungen sichern","Save changes"):t("Kopplungscode erstellen","Create pairing code"),async()=>{
+      if(busy||(!d.id&&!chosen.size))return;
       const choices=items.filter(i=>chosen.has(i.id)).map(i=>({key:i.id,entity:i.entity,sensitive:i.sensitive,actions:Array.from(chosen.get(i.id))}));
-      if(!choices.length)return;
-      if(d.id){await this.api("modify",{device:d.id,choices});return this.overview()}
-      const result=await this.api("invite",{user:d.user,title:d.title,choices});this.pair(result)
-    },"primary");
-    const summary=()=>{
-      const control=Array.from(chosen.values()).filter(v=>v.size>0).length;
-      counter.textContent=chosen.size+t(" sichtbar · "," visible · ")+control+t(" steuerbar"," controllable");
-      save.disabled=!chosen.size
-    };
-    const actionNames={on:t("Ein","On"),off:t("Aus","Off"),brightness:t("Helligkeit","Brightness"),color:t("Farbe","Color"),temperature:t("Temperatur","Temperature"),mode:t("Modus","Mode"),speed:t("Stufe","Speed"),open:t("Öffnen","Open"),close:t("Schließen","Close"),position:"Position",play:t("Wiedergabe","Play"),pause:"Pause",volume:t("Lautstärke","Volume"),start:"Start",stop:"Stop",cancel:t("Abbrechen","Cancel"),dock:t("Zur Station","Dock")};
-    const draw=()=>{
-      visible=items.filter(i=>(!filter.value||i.filters.includes(filter.value))&&[i.name,i.entity,...i.filters].join(" ").toLowerCase().includes(query.value.toLowerCase()));
-      list.replaceChildren();pager.replaceChildren();
-      if(!visible.length)list.append(el("p",t("Keine passenden Werte.","No matching data.")));
-      for(const i of visible.slice(page*40,(page+1)*40)){
-        const x=el("div","","item"),a=chosen.get(i.id);
-        x.append(check(i.name,!!a,ok=>{
-          if(ok && i.sensitive && !confirm(t("Diesen sensiblen Status auf dem Gerät anzeigen?","Show this sensitive reading on the device?"))){draw();return}
-          if(ok)chosen.set(i.id,new Set());else chosen.delete(i.id);draw()
-        }),el("small",[i.room,i.entity,i.temporary?t("Erneut freigeben nach Neustart","Reapprove after restart"):null,i.sensitive?t("Sensibel","Sensitive"):null].filter(Boolean).join(" · ")));
-        if(a && i.actions.length){
-          const buttons=el("div","","row permissions");
-          for(const k of i.actions)buttons.append(check(actionNames[k]||k,a.has(k),ok=>{if(ok)a.add(k);else a.delete(k);summary()}));
-          x.append(buttons);
-          if(i.actions.some(k=>["brightness","color","speed"].includes(k))){
-            x.append(el("small", t("Ist das Gerät aus, erfordern Helligkeit, Farbe und Stufe auch die Freigabe „Ein“.","If the device is off, brightness, color and speed also require On permission.")));
-          }
-          if(i.kind==="switch" && i.category==="outlet"){
-            x.append(el("small", t("Prüfe vor der Freigabe, welches Gerät an dieser Steckdose hängt. Gib keine Heizung oder andere hohe Last frei.","Check what is connected to this outlet before granting access. Leave heaters and other high loads disabled.")));
-          }
-          if(i.actions.includes("position")){
-            x.append(el("small",t("Position erlaubt den gesamten Bereich von 0 bis 100 %.","Position allows the full range from 0 to 100%.")));
-          }
+      busy=true;s.inert=true;
+      try{
+        if(d.id){
+          await this.api("modify",{device:d.id,choices});
+          if(this.generation===generation)await this.overview();
+        }else{
+          const result=await this.api("invite",{user:d.user,title:name.value.trim()||d.title,choices});
+          if(this.generation===generation)this.pair(result)
         }
-        list.append(x)
+      }finally{busy=false;s.inert=false}
+    },"primary");
+    const actions={on:t("Ein","On"),off:t("Aus","Off"),brightness:t("Helligkeit","Brightness"),color:t("Farbe","Color"),temperature:t("Temperatur","Temperature"),mode:t("Modus","Mode"),speed:t("Stufe","Speed"),open:t("Öffnen","Open"),close:t("Schließen","Close"),position:"Position",play:t("Wiedergabe","Play"),pause:"Pause",volume:t("Lautstärke","Volume"),start:"Start",stop:"Stop",cancel:t("Abbrechen","Cancel"),dock:t("Zur Station","Dock")};
+    // Group only on HA registry identity. Similar names never imply shared permissions.
+    // Individually protected readings and outlets are outside every group grant.
+    const individual=i=>i.sensitive||(i.kind==="switch"&&i.category==="outlet");
+    const deviceId=i=>i.deviceKey&&!individual(i)?"device/"+i.deviceKey:"item/"+i.id;
+    const search=el("label","","search");
+    const glass=el("span");glass.setAttribute("aria-hidden","true");search.append(glass,query);
+    const tools=el("div","","tools");tools.append(filter,scope);
+    const selectAll=this.button(t("Alle Treffer übernehmen","Select matches"),()=>{
+      for(const i of visible)if(!individual(i)&&!chosen.has(i.id))chosen.set(i.id,new Set(i.actions));
+      draw();closeOptions();
+    });
+    const clear=this.button(t("Treffer abwählen","Deselect matches"),()=>{
+      for(const i of visible)chosen.delete(i.id);
+      draw();closeOptions();
+    });
+    const info=el("small",t("Neue Treffer werden mit verfügbaren Aktionen hinzugefügt. Steckdosen und einzeln geschützte Werte bleiben aus.","New matches include available controls. Outlets and individually protected readings stay off."));
+    const bulk=row(selectAll,clear);bulk.classList.add("bulk");
+    account.append(tools,bulk,info);
+    const intro=el("div","","intro"),heading=s.querySelector("h2");
+    const options=this.button(t("Optionen","Options"),()=>{
+      account.hidden=!account.hidden;
+      options.setAttribute("aria-expanded",String(!account.hidden));
+    },"option-button");
+    const closeOptions=()=>{account.hidden=true;options.setAttribute("aria-expanded","false")};
+    // Keep filters and optional account fields off the normal pairing path.
+    account.id="sync-options";
+    options.setAttribute("aria-controls",account.id);closeOptions();
+    intro.append(heading,options);
+    const activeFilter=this.button("",()=>{filter.value="";scope.value="";page=0;draw()},"option-button");
+    const summary=()=>{
+      const selected=new Set(),controlled=new Set();
+      for(const i of items){
+        const grant=chosen.get(i.id);
+        if(!grant)continue;
+        selected.add(deviceId(i));
+        if(grant.size)controlled.add(deviceId(i));
+      }
+      counter.textContent=selected.size+t(" ausgewählt"," selected")+(controlled.size?" · "+controlled.size+t(" steuerbar"," controllable"):"");
+      save.disabled=(!chosen.size&&!d.id)||busy;
+      selectAll.disabled=!visible.some(i=>!individual(i)&&!chosen.has(i.id));
+      clear.disabled=!visible.some(i=>chosen.has(i.id));
+    };
+    let serial=0;
+    const entry=(members,notify,child=false)=>{
+      const first=members[0],group=members.length>1;
+      const title=group?(first.device||first.name):first.name;
+      const rooms=[...new Set(members.map(i=>i.room).filter(Boolean))].join(" · ");
+      const x=el("div","","item"),line=el("div","","line"),identity=el("div","","identity");
+      const switchLabel=el("label","","toggle"),sync=el("input");
+      sync.type="checkbox";sync.setAttribute("role","switch");sync.id="sync-"+(++serial);
+      sync.setAttribute("aria-label",title);
+      switchLabel.htmlFor=sync.id;switchLabel.append(sync);
+      const caption=el("label");caption.htmlFor=sync.id;caption.append(el("strong",title));
+      identity.append(caption);line.append(identity,switchLabel);x.append(line);
+      const meta=el("small"),access=el("div","","mode"),inside=el("div","","children");
+      inside.hidden=true;
+      const reveal=this.button("",()=>{
+        inside.hidden=!inside.hidden;
+        if(!inside.hidden)renderMembers();
+        reveal.setAttribute("aria-expanded",String(!inside.hidden));
+        refresh();
+      });
+      reveal.setAttribute("aria-expanded","false");
+      const extra=group?reveal:meta;
+      identity.append(extra,access);
+      if(group)x.append(inside);
+      const mode=select([
+        ["control",t("Lesen & steuern","Read & control")],
+        ["read",t("Nur lesen","Read only")],
+        ["custom",t("Anpassen …","Customize…")]
+      ],t("Zugriff für ","Access for ")+title);
+      const readonly=el("small",t("Nur lesen","Read only"));
+      const edit=this.button(t("Aktionen","Actions"),()=>{fine.hidden=!fine.hidden;refresh()},"option-button");
+      access.append(mode,readonly,edit);
+      const fine=el("div","","permissions"),checks=new Map();
+      fine.hidden=true;
+      if(!group&&first.actions.length){
+        const buttons=row();
+        for(const k of first.actions){
+          const action=check(actions[k]||k,false,yes=>{
+            const grant=chosen.get(first.id);if(!grant)return;
+            if(yes)grant.add(k);else grant.delete(k);
+            refresh();notify();
+          });
+          checks.set(k,action.firstChild);buttons.append(action);
+        }
+        fine.append(buttons);
+        if(first.actions.some(k=>["brightness","color","speed"].includes(k))){
+          fine.append(el("small",t("Zum Einschalten über Helligkeit, Farbe oder Stufe ist auch „Ein“ nötig.","To wake a device with brightness, color or speed, allow On too.")));
+        }
+        x.append(fine);
+      }
+      if(!group&&first.category==="outlet"&&first.actions.length)
+        x.append(el("small",t("Nur freigeben, wenn die angeschlossene Last für Fernsteuerung geeignet ist.","Only share if the connected load is safe for remote control.")));
+      const renderMembers=()=>inside.replaceChildren(...members.map(i=>entry([i],()=>{refresh();notify()},true)));
+      const refresh=()=>{
+        const active=members.filter(i=>chosen.has(i.id)),capable=active.filter(i=>i.actions.length);
+        const granted=capable.filter(i=>chosen.get(i.id).size);
+        const all=capable.every(i=>chosen.get(i.id).size===i.actions.length);
+        sync.checked=active.length>0;
+        if(group){
+          const count=active.length?active.length+"/"+members.length:String(members.length);
+          reveal.textContent=[rooms,count+t(" Werte"," readings")].filter(Boolean).join(" · ")+(inside.hidden?" ▾":" ▴");
+        }else{
+          meta.textContent=[child?first.entity:rooms||first.device,first.temporary?t("Bis zum Neustart","Until restart"):""].filter(Boolean).join(" · ");
+          meta.hidden=!meta.textContent;
+        }
+        access.hidden=!active.length;
+        mode.hidden=!capable.length;readonly.hidden=!!capable.length;
+        mode.value=!granted.length?"read":all?"control":"custom";
+        mode.options[2].textContent=mode.value==="custom"?t("Individuell","Custom"):t("Anpassen …","Customize…");
+        edit.hidden=group||mode.value!=="custom"||!fine.hidden;
+        if(!active.length)fine.hidden=true;
+        for(const [k,c] of checks)c.checked=!!chosen.get(first.id)?.has(k);
+      };
+      const update=()=>{
+        if(!inside.hidden)renderMembers();
+        refresh();notify();
+      };
+      sync.onchange=()=>{
+        for(const i of members){
+          if(sync.checked)chosen.set(i.id,new Set(i.actions));else chosen.delete(i.id);
+        }
+        update();
+      };
+      mode.onchange=()=>{
+        if(mode.value==="custom"){
+          if(group){
+            inside.hidden=false;renderMembers();reveal.setAttribute("aria-expanded","true");
+          }else fine.hidden=false;
+          refresh();return;
+        }
+        // Mode changes never enable unselected readings, even on a partial device.
+        for(const i of members)if(chosen.has(i.id))chosen.set(i.id,new Set(mode.value==="control"?i.actions:[]));
+        fine.hidden=true;update();
+      };
+      refresh();return x;
+    };
+    const draw=()=>{
+      const term=query.value.trim().toLowerCase();
+      visible=items.filter(i=>(!filter.value||i.filters.includes(filter.value))&&(!scope.value||(scope.value==="chosen"?chosen.has(i.id):i.actions.length))&&i.terms.includes(term));
+      const rows=new Map();
+      for(const i of visible){
+        const key=deviceId(i);
+        if(!rows.has(key))rows.set(key,[]);
+        rows.get(key).push(i);
+      }
+      const filters=[filter,scope].filter(c=>c.value).map(c=>c.selectedOptions[0].textContent);
+      activeFilter.hidden=!filters.length;activeFilter.textContent=filters.join(" · ")+" ×";
+      list.replaceChildren();pager.replaceChildren();
+      page=Math.max(0,Math.min(page,Math.ceil(rows.size/40)-1));
+      if(!rows.size)list.append(el("p",t("Keine passenden Geräte.","No matching devices.")));
+      const update=()=>{
+        // Keep the open picker and focus when only the permissions changed.
+        if(scope.value==="chosen"&&visible.some(i=>!chosen.has(i.id)))draw();else summary();
+      };
+      for(const members of [...rows.values()].slice(page*40,(page+1)*40))list.append(entry(members,update));
+      if(rows.size>40){
+        const move=delta=>{page+=delta;draw();search.scrollIntoView({block:"start"})};
+        const prev=this.button("←",()=>move(-1)),next=this.button("→",()=>move(1));
+        prev.setAttribute("aria-label",t("Vorherige Seite","Previous page"));next.setAttribute("aria-label",t("Nächste Seite","Next page"));
+        prev.disabled=!page;next.disabled=(page+1)*40>=rows.size;
+        pager.append(row(prev,el("span",(page+1)+" / "+Math.ceil(rows.size/40)),next))
       }
       summary();
-      if(visible.length>40){
-        const prev=this.button("←",()=>{page--;draw()}),next=this.button("→",()=>{page++;draw()});
-        prev.disabled=!page;next.disabled=(page+1)*40>=visible.length;
-        pager.append(row(prev,el("span",(page+1)+" / "+Math.ceil(visible.length/40)),next))
-      }
     };
-    query.oninput=filter.onchange=()=>{page=0;draw()};
-    s.append(row(query,filter),row(this.button(t("Auswahl übernehmen","Select matching"),()=>{
-      for(const i of visible)if(!i.sensitive&&!chosen.has(i.id))chosen.set(i.id,new Set());draw()
-    }),this.button(t("Auswahl aufheben","Clear matching"),()=>{for(const i of visible)chosen.delete(i.id);draw()})),
-    el("small",t("Die Auswahl gilt für alle Treffer. Sensible Werte musst du einzeln hinzufügen. Neue Geräte bleiben privat.","Applies to all matches. Add sensitive readings individually. New devices remain private.")),counter,row(save,this.button(t("Zurück","Back"),()=>this.overview())),list,pager);draw()
+    query.oninput=filter.onchange=scope.onchange=()=>{page=0;draw()};
+    const hint=count?t("Aktivierte Geräte kannst du auch steuern, wenn sie das unterstützen.","Devices you sync also allow control where supported."):t("Für dieses Konto sind nur Messwerte verfügbar.","Only readings are available for this account.");
+    commit.append(counter);
+    if(d.id||this.hasDevices)commit.append(this.button(t("Zurück","Back"),()=>this.overview()));
+    commit.append(save);s.append(intro,el("p",hint),search,account,activeFilter,list,pager,commit);draw();
   }
   pair(inv){
     const t=this.t.bind(this),s=this.screen(t("Gerät koppeln","Pair device")),id=this.generation;

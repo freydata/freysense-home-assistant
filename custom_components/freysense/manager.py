@@ -342,7 +342,11 @@ class Manager:
 
     async def modify(self, uid, choices):
         peer = self.devices[uid]
-        grants = await self.catalog.validate(await self.catalog.get_user(peer.record), choices)
+        # An empty edit pauses all sharing without losing the device pairing.
+        # A fresh invitation still requires at least one approved reading.
+        user = await self.catalog.get_user(peer.record)
+        w.require(valid_user(user))
+        grants = {} if choices == [] else await self.catalog.validate(user, choices)
         old = peer.record["grants"]
         for key in grants.keys() & old.keys():
             grants[key]["since"] = old[key]["since"]
@@ -411,6 +415,7 @@ class Manager:
                 "title": p.record["title"],
                 "user": p.record["user"],
                 "count": len(p.record["grants"]),
+                "controls": sum(bool(g["actions"]) for g in p.record["grants"].values()),
                 "online": bool(p.link and p.link.ready.is_set()),
                 "connected": bool(p.link and p.link.connected.is_set()),
                 "last": p.last,
