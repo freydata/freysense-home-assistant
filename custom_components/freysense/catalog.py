@@ -23,10 +23,12 @@ from .permissions import (
     PROTECTED,
     SAFE_MODES,
     allowed,
+    charge_role,
     confirmed,
     effective_actions,
     is_sound_button,
     label,
+    mate_key,
     normalized,
     number,
     private_value,
@@ -109,8 +111,10 @@ class Catalog:
         labels = sorted(label(item.name, 60) for x in tags if (item := self.labels.async_get_label(x)))[:16]
         group = bool(reg and reg.platform == "group")
         category = label(attrs.get("device_class"), 60)
-        supported = allowed(domain, attrs, group, reg=reg) if reg else []
-        known_vehicle = bool(supported and reg.platform == "leapmotor")
+        mate = mate_key(reg, device)
+        role = charge_role(domain, reg, mate)
+        supported = allowed(domain, attrs, group, reg=reg, mate=mate) if reg else []
+        known_vehicle = bool(supported and (reg.platform == "leapmotor" or mate))
         sound = domain == "button" and is_sound_button(reg) and not category
         sensitive = not any(requires_confirmation(a) for a in supported) and (
             (domain in PROTECTED and not sound)
@@ -166,6 +170,7 @@ class Catalog:
             "room": label(area.name) if area else "",
             "device": label(device.name_by_user or device.name) if device else "",
             "deviceKey": w.enc(w.digest(device.id.encode())[:16]) if device else "",
+            **({"chargeRole": role} if role and not sensitive else {}),
             "floor": label(floor.name) if floor else "",
             "labels": labels,
             "kind": domain,
@@ -242,7 +247,12 @@ class Catalog:
                             "temporary",
                         )
                     }
-                    | {"entity": eid, "groups": groups.get(eid, [])[:32]}
+                    | {
+                        "entity": eid,
+                        "groups": groups.get(eid, [])[:32],
+                        "diagnostic": getattr(self.entities.async_get(eid), "entity_category", None)
+                        == "diagnostic",
+                    }
                 )
         return options, cursor, cursor < len(states), digest
 
@@ -322,8 +332,10 @@ class Catalog:
         eid = record["grants"][item["id"]]["entity"]
         state = self.hass.states.get(eid)
         action, value = cmd["action"], cmd.get("value")
+        reg = self.entities.async_get(eid)
+        device = self.devices.async_get(reg.device_id) if reg and reg.device_id else None
         name, params = service(
-            item["kind"], action, state.attributes, value, reg=self.entities.async_get(eid)
+            item["kind"], action, state.attributes, value, reg=reg, mate=mate_key(reg, device)
         )
         w.require(self.hass.services.has_service(item["kind"], name))
         # One explicit target. Never accept device/area/service names from a phone.

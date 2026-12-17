@@ -20,7 +20,7 @@ from .catalog import Catalog, valid_user
 from .manager import Manager
 
 DOMAIN = "freysense"
-PANEL = "/freysense-resources/panel-3.js"
+PANEL = "/freysense-resources/panel-4.js"
 STORE = "freysense.devices"
 SUPPORTS_MARKETPLACE = (MAJOR_VERSION, MINOR_VERSION) >= (2026, 11)
 

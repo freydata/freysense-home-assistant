@@ -15,11 +15,11 @@ Use the latest stable Home Assistant release, **2026.12.2 or newer**, and FreySe
 
 Use one method only. Neither manual method requires a GitHub account.
 
-- **ZIP** — [Download FreySense 1.0.10](https://freysense.com/downloads/freysense-1.0.10.zip), verify its [SHA-256 checksum](https://freysense.com/downloads/freysense-1.0.10.zip.sha256) and extract it. On Mac, double-click the archive. On Windows, right-click and choose **Extract All**.
+- **ZIP** — [Download FreySense 1.0.11](https://freysense.com/downloads/freysense-1.0.11.zip), verify its [SHA-256 checksum](https://freysense.com/downloads/freysense-1.0.11.zip.sha256) and extract it. On Mac, double-click the archive. On Windows, right-click and choose **Extract All**.
 - **Git** — In a new, empty folder, open Terminal on Mac or PowerShell on Windows. With Git installed, run the following command. The message about a detached HEAD is expected when using a release tag.
 
 ```sh
-git clone --branch v1.0.10 --config core.autocrlf=false https://freysense.com/git/freysense-home-assistant.git
+git clone --branch v1.0.11 --config core.autocrlf=false https://freysense.com/git/freysense-home-assistant.git
 ```
 
 Open the extracted folder or the `freysense-home-assistant` folder in Finder or File Explorer. In `custom_components`, copy just the `freysense` folder. On Home Assistant OS, access your `config` folder with the Samba share app. On Container, use the host storage mounted at `/config`. Next to `configuration.yaml`, open or create `custom_components` and paste `freysense` there. Check for `custom_components/freysense/manifest.json`. For an update, replace only the `freysense` folder.
@@ -30,9 +30,11 @@ Under **Settings → System**, use the power icon to **Restart Home Assistant**.
 ## Pair a device
 
 1. Open **FreySense** in the Home Assistant sidebar. The first time, you can select devices right away. For another phone, choose **Connect iPhone or iPad**. Under **Options**, you can change the suggested device name and choose a different user with remote access.
-2. Search for a device and turn on sync. **Read & control** is selected when supported. Choose **Read only** to disable actions, or **Customize** to allow specific ones. To make the entire connection read-only, use **Options → Entire connection → Read only**. Sensors share readings only. Check the selection and choose **Create pairing code**.
-3. In the FreySense app, choose **Connect your home → FreySense is installed**. Scan the private QR code or paste the one-time code within two minutes. Keep it private.
-4. Compare all six digits on the two screens. If they differ, cancel on both devices. Confirm on the phone or tablet first, then select **Numbers match · Approve** in Home Assistant. Choose your layout and readings in the app, then **Open dashboard**. Compare your first tile with Home Assistant.
+2. Search for your device. Expand it to see its controls, sensors and diagnostics. Turning on a device selects the functions shown for that device, including outlets and private readings. A search or filter limits the selection to matches. **Read & control** is selected where supported. Choose **Read only** or **Customize** to adjust access. To make the entire connection read-only, use **Options → Entire connection → Read only**. Check your choices and select **Create pairing code**.
+3. In FreySense, choose **Connect your home → FreySense is installed**. Scan the private QR code or paste the one-time code within two minutes. On the same phone, copy the code from Home Assistant and switch to FreySense to paste it.
+4. Compare all six digits. If they differ, cancel on both sides. Confirm in FreySense first. Switch to Home Assistant and select **Numbers match · Approve**, then return to the app. Choose your layout and readings, then **Open dashboard**.
+
+With iOS build 7 or later, recognized activities have separate dashboard tiles. Native Leapmotor and Leapmotor Mate charging sessions start a Live Activity automatically when allowed by iOS and your settings. Other processes have a **Start Live** button. Choose **Customize** to edit the readings or automatic start. Only share the sensors you want to display. Live Activities may appear on the Lock Screen.
 
 Edit an existing pairing under **FreySense → Permissions**. Your choices survive an update. For vehicle controls, use iOS build 6 or later. Each command requires device confirmation. A button marked **Accepted** means Home Assistant accepted the request. Check the actual state separately. Commands can trigger automations. Revoke a lost device immediately. Before uninstalling, revoke each pairing and unpair the devices locally. Remove the integration entry in Devices & services, then remove the Marketplace installation or the manual folder. Restart Home Assistant when prompted.
 

@@ -43,7 +43,8 @@ input[type=checkbox]{width:20px;height:20px;accent-color:#006959;flex-shrink:0}l
 .search input{flex:1;min-width:0;background:transparent;border:none;font-size:16px;padding-left:9px}
 .search input::placeholder{color:inherit;opacity:.72}
 .children,.permissions{padding:6px 12px;border-radius:14px;background:var(--secondary-background-color);margin:7px 0}
-.children .item:first-child{border-top:none}.children .item{padding:7px 0}
+.children h3{margin:12px 0 6px;font-size:14px}.children h3+.item{border-top:none}
+.children .item{padding:7px 0}.children strong{font-size:15px;font-weight:500}
 .permissions label{font-size:14px;min-height:40px}.permissions .row{margin:0}
 .count{font-size:14px;font-weight:600;line-height:1.45;min-width:0}
 .intro+p{font-size:15px;line-height:1.4}.commit{flex-wrap:wrap}
@@ -72,15 +73,34 @@ function select(items, label) {
   for(const [id,name] of items) {const opt=el("option",name);opt.value=id;x.append(opt)}
   return x;
 }
+// A tab can be discarded while the user is in the app. Retain only the
+// opaque invitation reference, never a QR, one-time code or comparison.
+const reference="freysense.pending";
+function pending(){
+  try{
+    const ref=JSON.parse(sessionStorage.getItem(reference));
+    if(ref&&/^[A-Za-z0-9_-]{22}$/.test(ref.id)&&Number.isSafeInteger(ref.until)
+      &&ref.until*1000>Date.now())return {id:ref.id,until:ref.until};
+    sessionStorage.removeItem(reference);
+  }catch{}
+}
 class FreyPanel extends HTMLElement {
   constructor(){super();this.attachShadow({mode:"open"});this.loaded=false;this.generation=0}
   set hass(v){
     this._hass=v;
-    if(v && this.isConnected && !this.loaded){this.loaded=true;this.go(()=>this.overview())}
+    if(v && this.isConnected && !this.loaded){
+      this.loaded=true;
+      const ref=pending();
+      this.go(()=>ref?this.pair(ref):this.overview());
+    }
   }
   connectedCallback(){if(this._hass)this.hass=this._hass}
   disconnectedCallback(){this.stop();this.loaded=false;this.accounts=[];this.shadowRoot.replaceChildren()}
-  stop(){clearTimeout(this.timer);this.generation++}
+  stop(){
+    clearTimeout(this.timer);
+    this.cleanup?.();this.cleanup=null;
+    this.generation++;
+  }
   t(de,en){return this._hass.language?.startsWith("de")?de:en}
   api(op,body={}){return this._hass.callWS({type:"freysense/admin",op,...body})}
   async go(fn){
@@ -231,6 +251,7 @@ class FreyPanel extends HTMLElement {
       vehicle_lock:t("Verriegeln","Lock"),
       vehicle_unlock:t("Entriegeln","Unlock"),
       vehicle_level:t("Stufe","Level"),
+      vehicle_temperature:t("Solltemperatur","Target temperature"),
       vehicle_limit:t("Ladelimit","Charge limit"),
       vehicle_refresh_data:t("Daten aktualisieren","Refresh data"),
       vehicle_unlock_charger:t("Ladestecker entriegeln","Unlock charge plug"),
@@ -246,9 +267,12 @@ class FreyPanel extends HTMLElement {
       vehicle_windshield_defrost:t("Frontscheibe enteisen","Defrost windshield"),
       play_sound:t("Ton abspielen","Play sound"),on:t("Ein","On"),off:t("Aus","Off"),brightness:t("Helligkeit","Brightness"),color:t("Farbe","Color"),temperature:t("Temperatur","Temperature"),mode:t("Modus","Mode"),speed:t("Stufe","Speed"),open:t("Öffnen","Open"),close:t("Schließen","Close"),position:"Position",play:t("Wiedergabe","Play"),pause:"Pause",volume:t("Lautstärke","Volume"),start:"Start",stop:"Stop",cancel:t("Abbrechen","Cancel"),dock:t("Zur Station","Dock")};
     // Group only on HA registry identity. Similar names never imply shared permissions.
-    // Individually protected readings and outlets are outside every group grant.
+    // Broad search selection skips outlets and protected readings. Explicit
+    // device selection includes its visible functions, with per-item overrides.
     const individual=i=>i.sensitive||(i.kind==="switch"&&i.category==="outlet");
-    const deviceId=i=>i.deviceKey&&!individual(i)?"device/"+i.deviceKey:"item/"+i.id;
+    const deviceId=i=>i.deviceKey?"device/"+i.deviceKey:"item/"+i.id;
+    const totals=new Map();
+    for(const i of items)totals.set(deviceId(i),(totals.get(deviceId(i))||0)+1);
     const search=el("label","","search");
     const glass=el("span");glass.setAttribute("aria-hidden","true");search.append(glass,query);
     const tools=el("div","","tools");tools.append(filter,scope);
@@ -292,8 +316,11 @@ class FreyPanel extends HTMLElement {
     };
     let serial=0;
     const entry=(members,notify,child=false)=>{
-      const first=members[0],group=members.length>1;
-      const title=group?(first.device||first.name):first.name;
+      const first=members[0],total=totals.get(deviceId(first)),group=!child&&total>1;
+      const filtered=group&&members.length<total;
+      const shortName=child&&first.device&&first.name.startsWith(first.device+" ")
+        ?first.name.slice(first.device.length+1).trim():first.name;
+      const title=group?(first.device||first.name):(shortName||first.name);
       const rooms=[...new Set(members.map(i=>i.room).filter(Boolean))].join(" · ");
       const x=el("div","","item"),line=el("div","","line"),identity=el("div","","identity");
       const switchLabel=el("label","","toggle"),sync=el("input");
@@ -342,7 +369,20 @@ class FreyPanel extends HTMLElement {
       }
       if(!group&&first.category==="outlet"&&first.actions.length)
         x.append(el("small",t("Nur freigeben, wenn die angeschlossene Last für Fernsteuerung geeignet ist.","Only share if the connected load is safe for remote control.")));
-      const renderMembers=()=>inside.replaceChildren(...members.map(i=>entry([i],()=>{refresh();notify()},true)));
+      const renderMembers=()=>{
+        const sections=[
+          [t("Steuerung","Controls"),[]],
+          [t("Sensoren","Sensors"),[]],
+          [t("Diagnose","Diagnostics"),[]]
+        ];
+        for(const i of members)sections[i.diagnostic?2:i.actions.length?0:1][1].push(i);
+        inside.replaceChildren();
+        for(const [label,values] of sections){
+          if(!values.length)continue;
+          inside.append(el("h3",label));
+          for(const i of values)inside.append(entry([i],()=>{refresh();notify()},true));
+        }
+      };
       const refresh=()=>{
         const active=members.filter(i=>chosen.has(i.id)),capable=active.filter(i=>i.actions.length);
         const granted=capable.filter(i=>chosen.get(i.id).size);
@@ -350,12 +390,13 @@ class FreyPanel extends HTMLElement {
         sync.checked=active.length>0;
         if(group){
           const count=active.length?active.length+"/"+members.length:String(members.length);
-          reveal.textContent=[rooms,count+t(" Werte"," readings")].filter(Boolean).join(" · ")+(inside.hidden?" ▾":" ▴");
+          const suffix=filtered?t(" Treffer"," matches"):t(" Funktionen"," functions");
+          reveal.textContent=[rooms,count+suffix].filter(Boolean).join(" · ")+(inside.hidden?" ▾":" ▴");
         }else{
-          meta.textContent=[child?first.entity:rooms||first.device,first.temporary?t("Bis zum Neustart","Until restart"):""].filter(Boolean).join(" · ");
+          meta.textContent=[child?"":rooms||first.device,first.temporary?t("Bis zum Neustart","Until restart"):""].filter(Boolean).join(" · ");
           meta.hidden=!meta.textContent;
         }
-        access.hidden=!active.length;
+        access.hidden=!active.length||(child&&!first.actions.length);
         mode.hidden=readOnly||!capable.length;readonly.hidden=!mode.hidden;
         mode.value=!granted.length?"read":all?"control":"custom";
         mode.options[2].textContent=mode.value==="custom"?t("Individuell","Custom"):t("Anpassen …","Customize…");
@@ -385,6 +426,9 @@ class FreyPanel extends HTMLElement {
         for(const i of members)if(chosen.has(i.id))chosen.set(i.id,new Set(mode.value==="control"?i.actions:[]));
         fine.hidden=true;update();
       };
+      if(filtered&&query.value.trim()){
+        inside.hidden=false;reveal.setAttribute("aria-expanded","true");renderMembers();
+      }
       refresh();return x;
     };
     const draw=()=>{
@@ -433,52 +477,111 @@ class FreyPanel extends HTMLElement {
   pair(inv){
     const t=this.t.bind(this),s=this.screen(t("Gerät koppeln","Pair device")),id=this.generation;
     s.className="center";
-    const hint=el("p",t("Scanne den Code in FreySense oder kopiere ihn auf demselben Gerät.","Scan in FreySense or copy this code on the same device."));
+    try{sessionStorage.setItem(reference,JSON.stringify({id:inv.id,until:inv.until}))}catch{}
+    const forget=()=>{
+      try{if(pending()?.id===inv.id)sessionStorage.removeItem(reference)}catch{}
+    };
+    const hint=el("p",inv.code
+      ?t("Scanne den Code oder kopiere ihn und wechsle zu FreySense.","Scan the code or copy it and switch to FreySense.")
+      :t("Füge den kopierten Code in FreySense ein. Falls du ihn nicht mehr hast, brich ab und erstelle einen neuen.","Paste the copied code in FreySense. If you no longer have it, cancel and create a new one."));
     const image=el("img","","pair");image.alt=t("Einmaliger Kopplungscode","One-time pairing code");
-    if(inv.qr.startsWith("data:image/svg+xml"))image.src=inv.qr;
+    if(inv.qr?.startsWith("data:image/svg+xml"))image.src=inv.qr;
     const status=el("p"),clock=el("small"),digits=el("div","","number");
-    status.setAttribute('role','status');
+    status.setAttribute("role","status");
+    const expired=()=>Date.now()>=inv.until*1000;
     const copy=this.button(t("Code kopieren","Copy code"),async()=>{
-      if(!inv.code || Date.now()>=inv.until*1000)return;
-      if(navigator.clipboard && window.isSecureContext){
+      if(!inv.code||expired())return;
+      if(navigator.clipboard&&window.isSecureContext){
         try{await navigator.clipboard.writeText(inv.code);copy.textContent=t("Kopiert","Copied");return}catch{}
       }
+      if(!inv.code||expired()||this.generation!==id)return;
       const field=el("textarea");field.readOnly=true;field.value=inv.code;field.rows=5;
-      field.setAttribute("aria-label",t("Einmalcode auswählen","Select one-time code"));copy.replaceWith(field);field.focus();field.select()
+      field.setAttribute("aria-label",t("Einmalcode auswählen","Select one-time code"));
+      hint.textContent=t("Kopiere den markierten Code und füge ihn in FreySense ein.","Copy the selected code and paste it into FreySense.");
+      copy.replaceWith(field);field.focus();field.select();field.setSelectionRange(0,field.value.length);
     });
-    let matched="";
-    const approve=this.button(t("Zahlen stimmen überein · Freigeben","Numbers match · Approve"),async()=>{
-      this.stop();
-      const result=await this.api("approve",{device:inv.id,compare:matched});
-      await this.overview();
-      if(result?.delivered===false && this.feedback) {
-        this.feedback.textContent=t("Freigegeben. Die letzte Bestätigung fehlt. Versuche auf dem Mobilgerät zuerst, die Kopplung fortzusetzen. Falls das fehlschlägt, entziehe den Zugang hier vor einem neuen Versuch.","Access granted. The final confirmation did not arrive. Try resuming on your mobile device first. If that fails, revoke this access here before pairing again.");
-      }
-    },"primary");
-    approve.hidden=true;
-    const cancel=this.button(t("Abbrechen","Cancel"),async()=>{this.stop();try{await this.api("cancel",{device:inv.id})}finally{await this.overview()}});
-    s.append(hint,image,el("br"),copy,digits,status,clock,row(approve,cancel));
-    const tick=async()=>{
-      if(this.generation!==id)return;
+    const codeBox=el("div");
+    if(inv.code)codeBox.append(image,el("br"),copy);
+    const clearCode=()=>{inv.code="";inv.qr="";image.removeAttribute("src");codeBox.replaceChildren()};
+    let matched="",request=0,submitting=false;
+    const finish=async accept=>{
+      if(submitting||this.generation!==id||(accept&&(!matched||approve.hidden||expired())))return;
+      submitting=true;request++;clearTimeout(this.timer);
+      approve.hidden=true;cancel.disabled=true;clearCode();
+      const compare=matched;
+      digits.textContent="";hint.textContent="";clock.textContent="";
+      status.textContent=t("Einen Moment …","One moment…");
       try{
-        const state=await this.api("poll",{device:inv.id});
+        const result=await this.api(accept?"approve":"cancel",{device:inv.id,...(accept?{compare}:{})});
+        forget();
         if(this.generation!==id)return;
-        const left=Math.max(0,inv.until-Math.floor(Date.now()/1000));
-        clock.textContent=left+t(" Sekunden gültig"," seconds left");
-        if(left===0)throw Error();
-        if(state.compare){
-          image.remove();image.removeAttribute('src');inv.qr='';copy.remove();s.querySelector("textarea")?.remove();inv.code="";matched=state.compare;
-          digits.textContent=matched;hint.textContent=t("Vergleiche alle sechs Ziffern auf beiden Geräten.","Match all six digits on both devices.");
-          status.textContent=state.confirmed?t("Bestätige nur, wenn beide Anzeigen übereinstimmen.","Approve only if both numbers match."):t("Bestätige zuerst auf dem Mobilgerät.","Confirm on your phone or tablet first.");
-          approve.hidden=!state.confirmed
-        }else status.textContent=state.online?t("Warte auf dein Gerät …","Waiting for your device…"):t("Verbinde mit dem Relay …","Connecting to relay…");
-        this.timer=setTimeout(tick,1000)
-      }catch{
-        inv.code='';inv.qr='';image.removeAttribute('src');
-        if(this.generation===id)s.replaceChildren(el("h2",t("Kopplung abgelaufen oder getrennt","Pairing expired or disconnected")),this.button(t("Erneut versuchen","Try again"),()=>this.overview()))
+        await this.overview();
+        if(result?.delivered===false&&this.feedback)
+          this.feedback.textContent=t("Freigegeben. Kehre zu FreySense zurück, um die Kopplung abzuschließen.","Access granted. Return to FreySense to finish pairing.");
+      }catch(error){
+        // A lost reply is ambiguous. Never replay a decision.
+        if(this.generation!==id)return;
+        if(!accept)forget();
+        s.replaceChildren(el("p",t("Die Antwort fehlt. Prüfe den Zugriff in der Übersicht.","No response. Check access in the overview.")),
+          this.button(t("Zur Übersicht","Open overview"),()=>{forget();return this.overview()}));
+        throw error;
       }
     };
-    tick()
+    const approve=this.button(t("Zahlen stimmen überein · Freigeben","Numbers match · Approve"),()=>finish(true),"primary");
+    approve.hidden=true;
+    const cancel=this.button(t("Abbrechen","Cancel"),()=>finish(false));
+    s.append(hint,codeBox,digits,status,clock,row(approve,cancel));
+    const resetMatch=()=>{approve.hidden=true;matched="";digits.textContent=""};
+    const end=()=>{
+      forget();this.stop();
+      s.replaceChildren(el("h2",t("Kopplung beendet","Pairing ended")),
+        this.button(t("Zur Übersicht","Open overview"),()=>this.overview()));
+    };
+    const retry=()=>{
+      resetMatch();
+      status.textContent=t("Verbindung wird wiederhergestellt …","Reconnecting…");
+    };
+    const tick=async()=>{
+      if(this.generation!==id||submitting)return;
+      if(expired())return end();
+      const serial=++request;
+      const current=()=>this.generation===id&&serial===request;
+      const left=inv.until-Math.floor(Date.now()/1000);
+      clock.textContent=left+t(" Sekunden gültig"," seconds left");
+      this.timer=setTimeout(()=>{if(current()){retry();tick()}},Math.min(left*1000,5000));
+      try{
+        const state=await this.api("poll",{device:inv.id});
+        if(!current())return;
+        if(expired()||state.until!==inv.until)return end();
+        if(state.compare){
+          clearCode();matched=state.compare;digits.textContent=matched;
+          hint.textContent=t("Vergleiche alle sechs Ziffern mit FreySense.","Compare all six digits with FreySense.");
+          status.textContent=state.confirmed?t("Gib den Zugriff nur bei gleichen Zahlen frei. Kehre danach zur App zurück.","Approve only if the numbers match. Then return to the app."):t("Bestätige die Zahlen zuerst in FreySense.","Confirm the numbers in FreySense first.");
+          approve.hidden=!state.confirmed;
+        }else{
+          resetMatch();
+          status.textContent=state.online?t("Warte auf dein Gerät …","Waiting for your device…"):t("Verbinde mit dem Relay …","Connecting to relay…");
+        }
+      }catch(error){
+        if(!current())return;
+        if(expired()||error?.code==="invalid_request")return end();
+        retry();
+      }
+      clearTimeout(this.timer);this.timer=setTimeout(tick,1000);
+    };
+    const resume=()=>{
+      if(this.generation!==id||submitting)return;
+      request++;clearTimeout(this.timer);resetMatch();
+      if(!document.hidden)tick();
+    };
+    document.addEventListener("visibilitychange",resume);
+    window.addEventListener("pageshow",resume);
+    this.cleanup=()=>{
+      document.removeEventListener("visibilitychange",resume);
+      window.removeEventListener("pageshow",resume);
+      clearCode();resetMatch();
+    };
+    tick();
   }
 }
 if(!customElements.get("freysense-panel"))customElements.define("freysense-panel",FreyPanel);

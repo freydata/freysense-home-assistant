@@ -177,6 +177,73 @@ VEHICLE_LEVELS = frozenset(
 )
 
 
+def mate_key(reg, device):
+    """Match Mate discovery locally. Never send MQTT topics or registry IDs to clients."""
+    if not (
+        reg and reg.platform == "mqtt" and reg.device_id and reg.config_entry_id
+        and device and device.id == reg.device_id and device.manufacturer == "Leapmotor"
+        and device.model == "Vehicle" and device.sw_version == "Mate"
+        and isinstance(reg.unique_id, str)
+    ):
+        return None
+    for domain, identifier in device.identifiers:
+        if domain == "mqtt" and "_mate_" in identifier and reg.unique_id.startswith(identifier + "_"):
+            return reg.unique_id[len(identifier) + 1:]
+    return None
+
+
+def charge_role(domain, reg, mate):
+    """Resolve unambiguous HA roles even when display names are translated or edited."""
+    if not reg or not reg.device_id:
+        return None
+    if reg.platform == "leapmotor":
+        return {
+            ("binary_sensor", "is_charging"): "target",
+            ("sensor", "battery_percent"): "level",
+            ("sensor", "battery_percent_precise"): "precise",
+            ("sensor", "charging_power_kw"): "power",
+            ("sensor", "remaining_charge_minutes"): "remaining",
+            ("sensor", "charge_limit_percent"): "goal",
+            ("number", "charge_limit_setting"): "setting",
+        }.get((domain, reg.translation_key))
+    return {
+        ("binary_sensor", "charging"): "target",
+        ("sensor", "soc"): "level",
+        ("sensor", "charge_power"): "power",
+        ("sensor", "charge_time_remaining"): "remaining",
+        ("number", "charge_limit"): "goal",
+    }.get((domain, mate))
+
+
+def mate_actions(domain, key, attrs):
+    """Only HA services for the exact entity discovered on this device."""
+    if domain == "lock" and key == "door_lock" and not attrs.get("code_format"):
+        return ["vehicle_lock", "vehicle_unlock"]
+    if domain == "switch" and attrs.get("device_class") in (None, "switch"):
+        return {
+            "trunk": ["vehicle_open_trunk", "vehicle_close_trunk"],
+            "lock_toggle": ["vehicle_lock", "vehicle_unlock"],
+            "recirculation": ["vehicle_on", "vehicle_off"],
+        }.get(key, [])
+    if domain == "number":
+        spec = {
+            "charge_limit": (50, 100, "%", "vehicle_limit"),
+            "climate_temp": (18, 32, "°C", "vehicle_temperature"),
+            "fan_level": (1, 100, "", "vehicle_level"),
+        }.get(key)
+        if spec and all(number(attrs.get(k)) for k in ("min", "max", "step")):
+            low, high, unit, action = spec
+            if (
+                low <= attrs["min"] < attrs["max"] <= high
+                and float(attrs["min"]).is_integer()
+                and float(attrs["max"]).is_integer()
+                and attrs["step"] == 1
+                and (attrs.get("unit_of_measurement") or "") == unit
+            ):
+                return [action]
+    return []
+
+
 def vehicle_actions(domain, reg, attrs):
     if not reg or reg.platform != "leapmotor" or not reg.device_id or not reg.config_entry_id:
         return []
@@ -217,7 +284,7 @@ def requires_confirmation(action):
     return action.startswith(("vehicle_", "access_"))
 
 
-def allowed(domain, attrs, grouped=False, *, reg=None):
+def allowed(domain, attrs, grouped=False, *, reg=None, mate=None):
     """Project the actual supported features. A read grant never implies these rights."""
     devclass = attrs.get("device_class")
     if (
@@ -233,6 +300,8 @@ def allowed(domain, attrs, grouped=False, *, reg=None):
     )
     if reg and reg.platform == "leapmotor":
         return vehicle_actions(domain, reg, attrs)
+    if reg and reg.platform == "mqtt" and mate and domain in {"number", "switch", "lock"}:
+        return mate_actions(domain, mate, attrs)
     if domain == "button" and is_sound_button(reg) and devclass is None:
         return ["play_sound"]
     # Keep ordinary HA controls bound to their actual entity and service. We
@@ -296,9 +365,9 @@ def effective_actions(domain, state, actions):
     return actions
 
 
-def service(domain, action, attrs, value=None, *, reg=None):
+def service(domain, action, attrs, value=None, *, reg=None, mate=None):
     """Return a known service and a fresh, minimal argument map."""
-    require(action in allowed(domain, attrs, reg=reg))
+    require(action in allowed(domain, attrs, reg=reg, mate=mate))
     if action.startswith("access_"):
         if action == "access_position":
             require(type(value) is int and 0 <= value <= 100)
@@ -320,6 +389,8 @@ def service(domain, action, attrs, value=None, *, reg=None):
         require(value is None)
         if domain == "button":
             return "press", {}
+        if domain == "switch" and mate in {"trunk", "lock_toggle"}:
+            return ("turn_on" if action in {"vehicle_open_trunk", "vehicle_lock"} else "turn_off"), {}
         return {
             "vehicle_on": "turn_on",
             "vehicle_off": "turn_off",
@@ -376,7 +447,7 @@ def confirmed(action, value, state, attrs):
     """Only assert a postcondition actually observed in Home Assistant."""
     if state in {"", "unknown", "unavailable"} or attrs.get("assumed_state", False) is not False:
         return False
-    if action in ("vehicle_limit", "vehicle_level"):
+    if action in ("vehicle_limit", "vehicle_level", "vehicle_temperature"):
         try:
             return float(state) == value
         except (ValueError, TypeError):
