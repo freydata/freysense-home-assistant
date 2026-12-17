@@ -1,5 +1,3 @@
-<img src="custom_components/freysense/brand/icon.png" alt="FreySense" width="92" height="92">
-
 # FreySense for Home Assistant
 
 Share selected readings with FreySense on iPhone or iPad. Each device has its own permissions. You can show a lamp’s state, for example, and separately allow switching it on or off.
