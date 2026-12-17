@@ -6,7 +6,7 @@ Use the current stable Home Assistant release, **2026.12.2 or later**, and the F
 
 ## Install
 
-1. Sign in as an administrator. Open **Settings → System → Backups**, make a backup and keep a copy and its encryption key safe. Update Home Assistant before installation.
+1. Sign in as an administrator. Use the current stable release of Home Assistant.
 2. Follow the [current installation guide](https://freysense.com/help/) for your installation type. On Home Assistant OS you can open the `config` folder with the Samba share app on your home network. On Container use the host storage mounted at `/config`. Choose just one of the methods below.
 3. After copying, go to **Settings → System** and use the power icon to **Restart Home Assistant**. Choose a time when automations can be interrupted. After a first install, go to **Settings → Devices & services → Add integration**, select **FreySense** and check your home name. Select **Submit → Finish**.
 
@@ -16,12 +16,12 @@ Use the current stable Home Assistant release, **2026.12.2 or later**, and the F
 Clone this release into a new working directory on a computer that can access your Home Assistant configuration folder.
 
 ```sh
-git clone --branch v1.0.5 https://freysense.com/git/freysense-home-assistant.git
+git clone --branch v1.0.6 https://freysense.com/git/freysense-home-assistant.git
 ```
 
-Alternatively, [download the ZIP](https://freysense.com/downloads/freysense-1.0.5.zip) and extract it. Verify the [SHA-256 checksum](https://freysense.com/downloads/freysense-1.0.5.zip.sha256) before you install.
+Alternatively, [download the ZIP](https://freysense.com/downloads/freysense-1.0.6.zip) and extract it. Verify the [SHA-256 checksum](https://freysense.com/downloads/freysense-1.0.6.zip.sha256) before you install.
 
-Copy only `custom_components/freysense` into the configuration folder next to `configuration.yaml`, keeping the `custom_components` parent. You should have `custom_components/freysense/manifest.json`. To update, back up first and replace just the FreySense folder. Restart and finish step 3. Never install two copies. The terminal Git URL cannot be used in the Home Assistant Marketplace.
+Copy only `custom_components/freysense` into the configuration folder next to `configuration.yaml`, keeping the `custom_components` parent. You should have `custom_components/freysense/manifest.json`. To update, replace just the FreySense folder. Restart and finish step 3. Never install two copies. The terminal Git URL cannot be used in the Home Assistant Marketplace.
 <!-- ha-marketplace:exclude-end -->
 
 ## Pair a device
@@ -47,7 +47,7 @@ Home Assistant keeps local pairing keys, permissions and preferences. Protect yo
 
 ## Einrichtung auf Deutsch
 
-1. Sichere deine Konfiguration. Melde dich als Administrator an. Lade das [ZIP-Archiv](https://freysense.com/de/help/#download) oder nutze den Git-Befehl oben auf einem Computer mit Zugriff auf das Konfigurationsverzeichnis.
+1. Melde dich als Administrator an. Lade das [ZIP-Archiv](https://freysense.com/de/help/#download) oder nutze den Git-Befehl oben auf einem Computer mit Zugriff auf das Konfigurationsverzeichnis.
 2. Entpacke die ZIP-Datei, falls du diesen Weg gewählt hast. Kopiere den Ordner `custom_components/freysense` in den Konfigurationsordner neben `configuration.yaml`. Die Datei `custom_components/freysense/manifest.json` muss dort vorhanden sein. Ersetze bei einem Update nur den FreySense-Ordner. Starte Home Assistant neu.
 3. Wähle **Einstellungen → Geräte & Dienste → Integration hinzufügen → FreySense** und benenne dein Zuhause.
 4. Öffne **FreySense** in der Seitenleiste. Wähle das Gerät, ein aktives Konto mit Fernzugriff und die gewünschten Werte aus. Erlaube jede Steuerung separat.
