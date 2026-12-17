@@ -251,7 +251,15 @@ def last_metric(sample, field):
 
 def retain_metrics(sample, previous):
     """Keep only labeled presentation data for this run, never a control or goal input."""
-    if not previous or not previous.get("running") or not sample["running"]:
+    if not previous or not previous.get("running"):
+        return sample
+    if not sample["running"]:
+        # iOS freezes the final card. Keep only the last confirmed charge
+        # level of this same run, with its own time and no effect on goal
+        # detection. Never present an old rate or duration after the end.
+        if sample["kind"] == "charge" and "level" not in sample:
+            if saved := last_metric(previous, "level"):
+                sample["retained"] = {"level": saved}
         return sample
     retained = {}
     for field in UNITS:
