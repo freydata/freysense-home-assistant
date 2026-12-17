@@ -16,10 +16,10 @@ Requires Home Assistant **2026.11.0 or later**, the FreySense app on iOS or iPad
 Clone this release into a new working directory on a computer that can access your Home Assistant configuration folder.
 
 ```sh
-git clone --branch v1.0.2 https://freysense.com/git/freysense-home-assistant.git
+git clone --branch v1.0.3 https://freysense.com/git/freysense-home-assistant.git
 ```
 
-Alternatively, [download the ZIP](https://freysense.com/downloads/freysense-1.0.2.zip) and extract it. Verify the [SHA-256 checksum](https://freysense.com/downloads/freysense-1.0.2.zip.sha256) before you install.
+Alternatively, [download the ZIP](https://freysense.com/downloads/freysense-1.0.3.zip) and extract it. Verify the [SHA-256 checksum](https://freysense.com/downloads/freysense-1.0.2.zip.sha256) before you install.
 
 Copy only `custom_components/freysense` into the configuration folder next to `configuration.yaml`, keeping the `custom_components` parent. You should have `custom_components/freysense/manifest.json`. To update, back up first and replace just the FreySense folder. Restart and finish step 3. Never install two copies. The terminal Git URL cannot be used in the Home Assistant Marketplace.
 <!-- ha-marketplace:exclude-end -->

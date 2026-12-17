@@ -154,6 +154,9 @@ class FreyPanel extends HTMLElement {
           if(i.actions.some(k=>["brightness","color","speed"].includes(k))){
             x.append(el("small", t("Ist das Gerät aus, erfordern Helligkeit, Farbe und Stufe auch die Freigabe „Ein“.","If the device is off, brightness, color and speed also require On permission.")));
           }
+          if(i.kind==="switch" && i.category==="outlet"){
+            x.append(el("small", t("Prüfe vor der Freigabe, welches Gerät an dieser Steckdose hängt. Gib keine Heizung oder andere hohe Last frei.","Check what is connected to this outlet before granting access. Leave heaters and other high loads disabled.")));
+          }
           if(i.actions.includes("position")){
             x.append(el("small",t("Position erlaubt den gesamten Bereich von 0 bis 100 %.","Position allows the full range from 0 to 100%.")));
           }

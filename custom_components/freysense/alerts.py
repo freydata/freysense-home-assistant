@@ -13,7 +13,7 @@ from . import wire as w
 from .crypto import new_id, public, seal
 from .permissions import label, number
 
-TRIGGERS = {"change", "equals", "above", "below", "stale", "offline", "finished", "progress"}
+TRIGGERS = {"change", "equals", "above", "below", "reached", "stale", "offline", "finished", "progress"}
 ACTIVE = {
     "on",
     "true",
@@ -94,7 +94,8 @@ class Watch:
         self.last = 0
         self.pending = None
         self.armed = None
-        self.batch = 0
+        # A pending event holds (earliest delivery, first value, count).
+        # Forget all three together when an observation becomes unreliable.
 
     def step(self, rule, item, now, zone):
         new = item["state"]
@@ -103,7 +104,7 @@ class Watch:
         kind = rule["kind"]
         triggered = False
         if not rule["enabled"]:
-            self.pending = None
+            self.pending = self.previous = self.armed = None
             return
         if kind == "stale":
             stale = now - item.get("reported", item["updated"]) / 1000 >= rule["delay"]
@@ -116,30 +117,42 @@ class Watch:
             if new not in INVALID:
                 self.pending = None
         elif old is None or old in INVALID or new in INVALID:
-            self.pending = None
-            self.armed = None
-        elif kind in {"above", "below"}:
+            self.pending = self.armed = None
+        elif kind in {"above", "below", "reached"}:
             a, b = num(old), num(new)
             threshold = rule["threshold"]
-            sign = 1 if kind == "above" else -1
             if a is None or b is None:
-                self.armed = None
-                self.pending = None
+                self.pending = self.armed = None
                 return
+            sign = -1 if kind == "below" else 1
+
+            def matches(value):
+                delta = (value - threshold) * sign
+                return delta >= 0 if kind == "reached" else delta > 0
+
             if self.armed is None:
-                self.armed = (a - threshold) * sign <= 0
-            triggered = self.armed and (b - threshold) * sign > 0
-            if triggered:
+                self.armed = not matches(a)
+            if matches(b):
+                triggered = self.armed
                 self.armed = False
-            if (b - threshold) * sign <= 0:
+            else:
                 self.pending = None
                 if (b - threshold) * sign <= -rule["hysteresis"]:
                     self.armed = True
         elif old != new:
-            self.pending = None
+            if kind == "progress":
+                a, b = num(old), num(new)
+                if a is None or b is None:
+                    self.pending = None
+                    return
+                if a == b:
+                    # A different number format is not a new reading.
+                    old = new
             if kind in {"change", "equals", "progress"}:
-                triggered = (not rule["before"] or old == rule["before"]) and (
-                    not rule["after"] or new == rule["after"]
+                triggered = (
+                    old != new
+                    and (not rule["before"] or old == rule["before"])
+                    and (not rule["after"] or new == rule["after"])
                 )
             elif kind == "finished":
                 triggered = old.lower() in ACTIVE and new.lower() in {
@@ -150,20 +163,22 @@ class Watch:
                     "idle",
                     "finished",
                 }
+            if old != new and not triggered:
+                self.pending = None
         if triggered:
-            self.pending = (now + (0 if kind == "stale" else rule["delay"]), old or "")
+            due = now + (0 if kind == "stale" else rule["delay"])
+            if self.pending and self.pending[0] <= now and rule["summary"]:
+                self.pending = (due, self.pending[1], min(9999, self.pending[2] + 1))
+            else:
+                self.pending = (due, old or "", 1)
         if self.pending and self.pending[0] <= now:
             if not permitted(rule, now, zone) or self.last and now - self.last < rule["interval"]:
                 if not rule["summary"]:
                     self.pending = None
-                elif triggered:
-                    self.batch += 1
                 return
-            origin = self.pending[1]
+            _, origin, size = self.pending
             self.pending = None
             self.last = now
-            size = max(1, self.batch)
-            self.batch = 0
             return {
                 "t": "alert",
                 "id": new_id(),

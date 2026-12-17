@@ -230,6 +230,7 @@ class Catalog:
                             "device",
                             "labels",
                             "kind",
+                            "category",
                             "actions",
                             "sensitive",
                             "temporary",

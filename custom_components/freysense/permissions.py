@@ -124,6 +124,22 @@ def label(x, limit=120):
     )
 
 
+_ALL_SPEEDS = tuple(range(1, 101))
+
+
+def fan_percentages(attrs):
+    """Match HA's 1..n speed -> integer percentage conversion. Zero is power off."""
+    step = attrs.get("percentage_step", 1)
+    if not number(step) or not 1 <= step <= 100:
+        return ()
+    count = round(100 / step)
+    if count < 2 or abs(100 / count - step) > 0.01:
+        return ()
+    if count == 100:
+        return _ALL_SPEEDS
+    return tuple(i * 100 // count for i in range(1, count + 1))
+
+
 def allowed(domain, attrs, grouped=False):
     """Project the actual supported features. A read grant never implies these rights."""
     devclass = attrs.get("device_class")
@@ -170,7 +186,10 @@ def allowed(domain, attrs, grouped=False):
     }
     if domain == "cover" and devclass not in {"blind", "curtain", "shade", "shutter", "awning"}:
         return []
-    return [action for action, flag in feature_map.get(domain, {}).items() if flags & flag]
+    actions = [action for action, flag in feature_map.get(domain, {}).items() if flags & flag]
+    if domain == "fan" and "speed" in actions and not fan_percentages(attrs):
+        actions.remove("speed")
+    return actions
 
 
 def effective_actions(domain, state, actions):
@@ -187,6 +206,8 @@ def service(domain, action, attrs, value=None):
         require(type(value) is int and 0 <= value <= 100)
         if action in {"brightness", "speed"}:
             require(value > 0)
+        if action == "speed":
+            require(value in fan_percentages(attrs))
         return {
             "brightness": ("turn_on", {"brightness_pct": value}),
             "speed": ("set_percentage", {"percentage": value}),
@@ -227,6 +248,10 @@ def service(domain, action, attrs, value=None):
 
 def confirmed(action, value, state, attrs):
     """Only assert a postcondition actually observed in Home Assistant."""
+    if state in {"", "unknown", "unavailable"} or attrs.get("assumed_state", False) is not False:
+        return False
+    if action in {"brightness", "speed", "color"} and state != "on":
+        return False
     if action == "pause":
         return state == "paused"
     if action == "stop":
